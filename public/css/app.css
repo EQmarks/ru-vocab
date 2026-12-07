@@ -2696,6 +2696,7 @@ html[data-ru-font="both"] .word-ru {
 .choices {
   display: grid;
   gap: 10px;
+  width: 100%;
   margin-top: var(--sp-2);
 }
 
@@ -2769,4 +2770,98 @@ html[data-ru-font="both"] .word-ru {
 
 .study-detail .done-actions {
   margin-top: var(--sp-4);
+}
+
+
+/* ==================== 11. 控件统一 ==================== */
+
+.choice {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.choice:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.choice--correct {
+  border-color: var(--ok, #16a34a);
+  background: var(--ok-soft, rgba(22, 163, 74, 0.1));
+}
+
+.choice--wrong {
+  border-color: var(--danger, #dc2626);
+  background: var(--accent2-soft, rgba(220, 38, 38, 0.1));
+}
+
+.study-card--choice {
+  min-height: auto;
+  justify-content: flex-start;
+  cursor: default;
+}
+
+.study-card--choice .study-word {
+  font-size: clamp(34px, 9vw, 52px);
+}
+
+.binary-actions .btn,
+.study-feedback .btn {
+  min-height: 52px;
+}
+
+.study-feedback {
+  flex-wrap: wrap;
+}
+
+.study-feedback .btn {
+  min-width: 104px;
+  margin-left: auto;
+}
+
+.grades--review .grade {
+  min-height: 60px;
+}
+
+.setting-row .select {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+@media (max-width: 520px) {
+  .setting-row > label,
+  .setting-row > span:first-child {
+    white-space: normal;
+  }
+
+  .setting-row .select {
+    width: 128px;
+    max-width: 48%;
+    font-size: 13.5px;
+  }
+
+  .grades--review {
+    gap: 6px;
+  }
+
+  .grades--review .grade {
+    padding: 6px 4px;
+  }
+
+  .grades--review .grade-label {
+    font-size: 14px;
+  }
 }
