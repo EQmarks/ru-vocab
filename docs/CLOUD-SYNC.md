@@ -80,3 +80,9 @@ npm test
 ```
 
 `tests/cloud.test.mjs` 用假 Supabase 覆盖登录、首次推送、远端合并、防抖推送、退出、离线和错误提示。
+
+## 保活（防止免费项目暂停）
+
+Supabase 免费项目连续 7 天没有活动会被暂停。仓库里的 `.github/workflows/supabase-keepalive.yml` 每 3 天执行一次 REST 查询（`/rest/v1/progress?select=user_id&limit=1`），命中数据库即算活动；也可以在 Actions 页面点 **Run workflow** 手动触发。
+
+注意：GitHub 公开仓库如果连续 60 天没有任何提交，定时 workflow 可能被自动停用；届时点一次手动运行或随便提交一次即可恢复。

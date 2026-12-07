@@ -1,0 +1,29 @@
+name: Supabase keepalive
+
+# Supabase 免费项目 7 天无活动会暂停；每 3 天打一次 REST 查询，保持项目活跃。
+on:
+  schedule:
+    - cron: "17 3 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: https://osncgaknzmhlnxpkyxeu.supabase.co
+          SUPABASE_KEY: sb_publishable_qsvPHu5XeDLuHLkcqrrRew_hV-BaxNw
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --max-time 20 -o /tmp/body -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/progress?select=user_id&limit=1" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_KEY")
+          echo "HTTP $status"
+          cat /tmp/body
+          echo
+          test "$status" = "200"
