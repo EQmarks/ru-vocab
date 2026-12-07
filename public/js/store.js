@@ -3,6 +3,8 @@
 import {
   newCard,
   grade as applyGrade,
+  advanceLearning,
+  applyReview,
   statusOf as srsStatus,
   isDue as srsIsDue,
   isMastered as srsIsMastered,
@@ -10,7 +12,7 @@ import {
 } from './srs.js';
 
 const STATE_KEY = 'rv.state.v1';
-export const STATE_SCHEMA = 1;
+export const STATE_SCHEMA = 2;
 
 export const DEFAULT_SETTINGS = {
   newPerDay: 15,
@@ -20,6 +22,12 @@ export const DEFAULT_SETTINGS = {
   showExample: true,
   theme: 'auto',
   ruFont: 'print',
+  learnMode: 'rich',
+  sessionNewCount: 10,
+  sessionReviewCount: 20,
+  spellLearn: true,
+  spellReview: true,
+  reviewKeys: { known: 'a', fuzzy: 'w', forgot: 'd' },
   updatedAt: 0,
 };
 
@@ -62,8 +70,22 @@ function sanitizeCard(raw) {
     wrong: Math.max(0, num(raw.wrong, 0)),
     last: num(raw.last, 0),
     updatedAt: num(raw.updatedAt, 0),
+    phase: raw.phase === 'review' ? 'review' : 'learning',
+    stage: Math.max(0, Math.min(4, Math.round(num(raw.stage, 0)))),
+    streak: Math.max(0, Math.min(4, Math.round(num(raw.streak, 0)))),
+    stageMask: Math.max(0, Math.min(15, Math.round(num(raw.stageMask, 0)))),
+    learnErrors: Math.max(0, Math.round(num(raw.learnErrors, 0))),
+    reviewCount: Math.max(0, Math.round(num(raw.reviewCount, 0))),
+    learnedAt: num(raw.learnedAt, 0),
+    lastRating: typeof raw.lastRating === 'string' ? raw.lastRating : null,
   };
   if (raw.deleted) out.deleted = true;
+  if (out.reps > 0 && !raw.phase) {
+    out.phase = 'review';
+    out.stage = 4;
+    out.streak = 4;
+    out.stageMask = 15;
+  }
   return out;
 }
 
@@ -77,6 +99,20 @@ function sanitizeSettings(raw) {
     showExample: src.showExample !== false,
     theme: THEMES.includes(src.theme) ? src.theme : 'auto',
     ruFont: ['print', 'hand', 'both'].includes(src.ruFont) ? src.ruFont : 'print',
+    learnMode: src.learnMode === 'simple' ? 'simple' : 'rich',
+    sessionNewCount: [5, 10, 15, 20].includes(Math.round(num(src.sessionNewCount, 10))) ? Math.round(num(src.sessionNewCount, 10)) : 10,
+    sessionReviewCount: [10, 15, 20, 40].includes(Math.round(num(src.sessionReviewCount, 20))) ? Math.round(num(src.sessionReviewCount, 20)) : 20,
+    spellLearn: src.spellLearn !== false,
+    spellReview: src.spellReview !== false,
+    reviewKeys: (() => {
+      const raw = src.reviewKeys && typeof src.reviewKeys === 'object' ? src.reviewKeys : {};
+      const one = (v, fallback) => (typeof v === 'string' && /^[a-z]$/.test(v) ? v : fallback);
+      return {
+        known: one(raw.known, 'a'),
+        fuzzy: one(raw.fuzzy, 'w'),
+        forgot: one(raw.forgot, 'd'),
+      };
+    })(),
     updatedAt: num(src.updatedAt, 0),
   };
 }
@@ -366,8 +402,14 @@ export function createStore(options) {
   function buildSession(mode, now) {
     const t = nowNum(now);
     const today = dayStat(t);
-    const reviewCap = Math.max(0, state.settings.reviewPerDay - today.review);
-    const newCap = Math.max(0, state.settings.newPerDay - today.new);
+    const reviewCap = Math.min(
+      Math.max(0, Math.round(num(state.settings.sessionReviewCount, 20))),
+      Math.max(0, state.settings.reviewPerDay - today.review)
+    );
+    const newCap = Math.min(
+      Math.max(0, Math.round(num(state.settings.sessionNewCount, 10))),
+      Math.max(0, state.settings.newPerDay - today.new)
+    );
     const reviews = dueIds(t).slice(0, reviewCap);
     const news = newIds(t).slice(0, newCap);
     let items = [];
@@ -395,6 +437,57 @@ export function createStore(options) {
     if (g >= 2) day.correct += 1; else day.wrong += 1;
     day.updatedAt = t;
     state.stats.days[key] = day;
+    touch(t);
+    return next;
+  }
+
+  function learnCard(id, ok, now, options) {
+    const t = nowNum(now);
+    const word = findWord(id);
+    if (!word) throw new Error('未知单词: ' + id);
+    const old = state.cards[id] || null;
+    const o = options || {};
+    const stageCount = o.stageCount === 3 ? 3 : state.settings.spellLearn ? 4 : 3;
+    const next = advanceLearning(old, !!ok, t, {
+      stageCount,
+      required: stageCount,
+    });
+    state.cards[id] = next;
+    const key = dayKey(t);
+    const day = state.stats.days[key] ? { ...state.stats.days[key] } : { new: 0, review: 0, correct: 0, wrong: 0, updatedAt: 0 };
+    const completedNew = !isActiveCard(old) && next.phase === 'review';
+    if (completedNew) day.new += 1;
+    if (ok) day.correct += 1; else day.wrong += 1;
+    day.updatedAt = t;
+    state.stats.days[key] = day;
+    touch(t);
+    return next;
+  }
+
+  function reviewCard(id, gradeValue, now) {
+    const t = nowNum(now);
+    const word = findWord(id);
+    if (!word) throw new Error('未知单词: ' + id);
+    const old = state.cards[id];
+    const next = applyReview(old, gradeValue, t);
+    state.cards[id] = next;
+    const key = dayKey(t);
+    const day = state.stats.days[key] ? { ...state.stats.days[key] } : { new: 0, review: 0, correct: 0, wrong: 0, updatedAt: 0 };
+    day.review += 1;
+    if (Number(gradeValue) === 2) day.correct += 1; else day.wrong += 1;
+    day.updatedAt = t;
+    state.stats.days[key] = day;
+    touch(t);
+    return next;
+  }
+
+  function fixReviewCard(id, now) {
+    const t = nowNum(now);
+    const word = findWord(id);
+    if (!word) throw new Error('未知单词: ' + id);
+    const old = state.cards[id];
+    const next = applyReview(old, 0, t);
+    state.cards[id] = next;
     touch(t);
     return next;
   }
@@ -482,6 +575,14 @@ export function createStore(options) {
         correct: 0,
         wrong: 0,
         last: 0,
+        phase: 'learning',
+        stage: 0,
+        streak: 0,
+        stageMask: 0,
+        learnErrors: 0,
+        reviewCount: 0,
+        learnedAt: 0,
+        lastRating: null,
         deleted: true,
         updatedAt: t,
       };
@@ -714,6 +815,9 @@ export function createStore(options) {
     todayStat: dayStat,
     summary,
     grade,
+    learnCard,
+    reviewCard,
+    fixReviewCard,
     setSettings,
     addCustomWord,
     updateCustomWord,

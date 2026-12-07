@@ -4,13 +4,14 @@
 import { store } from './store.js';
 import { sync } from './cloud.js';
 import { mountCloudPanel } from './cloud-ui.js';
-import { GRADES, preview, checkAnswer } from './srs.js';
+import { REVIEW_GRADES, checkAnswer } from './srs.js';
+import { buildChoices } from './distractors.js';
 import { speak, isSpeechAvailable, prepareSpeech, stopSpeaking } from './audio.js';
 import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -79,6 +80,30 @@ function speakWord(text) {
   return ok;
 }
 
+const DEVICE_SPELL_KEY = 'rv.device.spell';
+
+function isDesktopLike() {
+  try {
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches) return true;
+    return !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  } catch (err) {
+    return true;
+  }
+}
+
+function deviceSpellEnabled() {
+  try {
+    const raw = localStorage.getItem(DEVICE_SPELL_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch (err) { /* 忽略 */ }
+  return !isDesktopLike();
+}
+
+function setDeviceSpell(value) {
+  try { localStorage.setItem(DEVICE_SPELL_KEY, value ? '1' : '0'); } catch (err) { /* 忽略 */ }
+}
+
 function speakBtnHTML(text, extraClass) {
   const label = ui.esc(text);
   return '<button type="button" class="speak-btn' + (extraClass ? ' ' + extraClass : '') + '" data-speak="' + label +
@@ -91,6 +116,26 @@ function posMeta(word) {
   if (word.gender) parts.push(GENDER_LABEL[word.gender] || '');
   if (word.aspect) parts.push(ASPECT_LABEL[word.aspect] || '');
   return parts.filter(Boolean).join(' · ');
+}
+
+function syllabifyRu(text) {
+  const source = String(text || '');
+  const vowels = 'аеёиоуыэюяАЕЁИОУЫЭЮЯ';
+  const parts = [];
+  let start = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    if (!vowels.includes(source[i])) continue;
+    let end = i + 1;
+    if (source[end] === '\u0301') end += 1;
+    parts.push(source.slice(start, end));
+    start = end;
+    i = end - 1;
+  }
+  if (start < source.length) {
+    if (parts.length) parts[parts.length - 1] += source.slice(start);
+    else parts.push(source.slice(start));
+  }
+  return parts.length > 1 ? parts.join('·') : source;
 }
 
 function statusTagHTML(status) {
@@ -533,42 +578,58 @@ function viewStudy(root, params) {
 
   const onClick = (event) => {
     if (!study) return;
-    const again = event.target.closest('[data-study-again]');
-    if (again) {
+    if (event.target.closest('[data-study-again]')) {
       study = createStudySession(mode, host);
-      if (study.items.length === 0) paintStudyEmpty(host, study.mode);
-      else paintStudy(host);
+      paintStudy(host);
       return;
     }
     if (event.target.closest('[data-speak]')) return;
-    const gradeBtn = event.target.closest('[data-grade]');
-    if (gradeBtn) {
-      applyStudyGrade(Number(gradeBtn.getAttribute('data-grade')));
-      return;
-    }
-    const cardEl = event.target.closest('[data-study-card]');
-    if (cardEl && !study.revealed && study.index < study.items.length) {
-      study.revealed = true;
-      paintStudy(host);
-    }
+    if (event.target.closest('[data-study-next]')) { finishStudyDetail(); return; }
+    if (event.target.closest('[data-review-fix]')) { fixReview(); return; }
+    if (event.target.closest('[data-study-continue]')) { finishLearnAnswer(study.feedback && study.feedback.ok); return; }
+    if (event.target.closest('[data-study-known]')) { finishLearnAnswer(true); return; }
+    if (event.target.closest('[data-study-unknown]')) { finishLearnAnswer(false); return; }
+    const reviewBtn = event.target.closest('[data-review-grade]');
+    if (reviewBtn) { finishReview(Number(reviewBtn.getAttribute('data-review-grade'))); return; }
+    const spellBtn = event.target.closest('[data-spell-submit]');
+    if (spellBtn) { submitSpelling(); return; }
+    const choice = event.target.closest('[data-choice]');
+    if (choice && !study.feedback) { chooseMeaning(Number(choice.getAttribute('data-choice'))); }
   };
 
   const onKey = (event) => {
     if (ui.hasOpenModal()) return;
     const tag = event.target && event.target.tagName ? event.target.tagName : '';
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
-    if (!study || study.index >= study.items.length) return;
-    if (event.key === ' ' || event.key === 'Spacebar' || event.key === 'Enter') {
-      if (!study.revealed) {
-        event.preventDefault();
-        study.revealed = true;
-        paintStudy(host);
-      }
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && event.key !== 'Enter') return;
+    if (!study) return;
+    const keys = store.settings.reviewKeys || { known: 'a', fuzzy: 'w', forgot: 'd' };
+    if (study.detail) {
+      if (event.key === 'Enter' || event.key.toLowerCase() === keys.known) { event.preventDefault(); finishStudyDetail(); }
       return;
     }
-    if (study.revealed && /^[1-4]$/.test(event.key)) {
-      event.preventDefault();
-      applyStudyGrade(Number(event.key) - 1);
+    const item = study.items[study.index];
+    if (!item) return;
+    if (item.kind === 'review' && !study.feedback) {
+      const k = event.key.toLowerCase();
+      if (k === keys.known || event.key === '1') { event.preventDefault(); finishReview(2); return; }
+      if (k === keys.fuzzy || event.key === '2') { event.preventDefault(); finishReview(1); return; }
+      if (k === keys.forgot || event.key === '3') { event.preventDefault(); finishReview(0); return; }
+      return;
+    }
+    if (item.kind === 'learn') {
+      const stage = item.stage || 0;
+      if (stage === 0) {
+        if (study.feedback && event.key === 'Enter') { event.preventDefault(); finishLearnAnswer(study.feedback.ok); return; }
+        if (!study.feedback && /^[1-4]$/.test(event.key)) { event.preventDefault(); chooseMeaning(Number(event.key) - 1); }
+        return;
+      }
+      if (stage === 3) {
+        if (event.key === 'Enter') { event.preventDefault(); submitSpelling(); }
+        return;
+      }
+      const k = event.key.toLowerCase();
+      if (k === keys.known) { event.preventDefault(); finishLearnAnswer(true); }
+      else if (k === keys.forgot) { event.preventDefault(); finishLearnAnswer(false); }
     }
   };
 
@@ -589,102 +650,247 @@ function viewStudy(root, params) {
 }
 
 function createStudySession(mode, host) {
-  const session = store.buildSession(mode);
+  const raw = store.buildSession(mode);
+  const stageCount = store.settings.spellLearn && deviceSpellEnabled() ? 4 : 3;
+  const items = raw.items.map((item) => item.kind === 'review'
+    ? { id: item.id, kind: 'review' }
+    : { id: item.id, kind: 'learn', stage: 0, fromReview: false });
   return {
     mode: mode,
     host: host,
-    items: session.items.slice(),
+    items: items,
     index: 0,
-    revealed: false,
+    totalWords: raw.newCount + raw.reviewCount,
+    doneWords: 0,
+    stageCount: stageCount,
+    detail: null,
+    feedback: null,
     answered: 0,
     correct: 0,
     requeued: 0,
-    initialNew: session.newCount,
-    initialReview: session.reviewCount,
+    initialNew: raw.newCount,
+    initialReview: raw.reviewCount,
   };
+}
+
+function currentStudyItem() {
+  return study && study.index < study.items.length ? study.items[study.index] : null;
 }
 
 function paintStudy(host) {
   if (!study) return;
-  const session = study;
-  if (session.index >= session.items.length) {
-    paintStudyDone(host);
-    return;
-  }
-  const item = session.items[session.index];
-  const word = store.word(item.id);
-  if (!word) {
-    session.index += 1;
-    paintStudy(host);
-    return;
-  }
-  const unit = store.unitOf(item.id);
-  const card = store.cardOf(item.id);
-  const settings = store.settings;
-  const total = session.items.length;
-  const position = Math.min(session.index + 1, total);
-
-  const gradeButtons = GRADES.map((grade) =>
-    '<button type="button" class="grade grade--' + grade.tone + '" data-grade="' + grade.g + '"' + (session.revealed ? '' : ' hidden') + '>' +
-      '<span class="grade-label">' + grade.label + '</span>' +
-      '<span class="grade-iv">' + ui.esc(preview(card, grade.g, Date.now())) + '</span>' +
-      '<kbd>' + grade.key + '</kbd>' +
-    '</button>'
-  ).join('');
-
-  const exampleHTML = settings.showExample && word.example && word.example.ru
-    ? '<div class="study-example"><span lang="ru">' + ui.esc(word.example.ru) + '</span>' +
-      '<span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>'
-    : '';
-
-  host.innerHTML =
-    '<div class="study-head">' +
-      '<span class="study-count">' + position + ' / ' + total + '</span>' +
-      '<span class="study-unit">' + ui.esc(unit ? unit.title : '') + '</span>' +
-      '<span class="tag study-kind ' + (item.kind === 'new' ? 'tag--learning' : 'tag--review') + '">' +
-        (item.kind === 'new' ? '新词' : '复习') +
-      '</span>' +
-    '</div>' +
-    '<div class="bar study-bar"><i style="width:' + ui.pct(session.index, total) + '%"></i></div>' +
-    '<div class="study-card" role="button" tabindex="0" data-study-card aria-label="' + (session.revealed ? '已显示答案' : '点击显示答案') + '">' +
-      '<div class="study-word-wrap">' +
-        (settings.showTranslit && word.tr ? '<span class="study-tr">' + ui.esc(word.tr) + '</span>' : '') +
-        '<span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span>' +
-      (settings.ruFont === 'both' ? '<span class="study-word-print" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span>' : '') +
-      '</div>' +
-      '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
-      '<div class="study-answer"' + (session.revealed ? '' : ' hidden') + '>' +
-        '<p class="study-zh">' + ui.esc(word.zh) + '</p>' +
-        '<p class="study-meta">' + ui.esc(posMeta(word)) + '</p>' +
-        exampleHTML +
-        (word.note ? '<p class="study-note">' + ui.esc(word.note) + '</p>' : '') +
-      '</div>' +
-      '<p class="study-hint">' + (session.revealed ? '按 1–4 评分' : '点击卡片或按空格显示答案') + '</p>' +
-    '</div>' +
-    '<div class="grades">' + gradeButtons + '</div>' +
-    '<p class="study-foot small muted">空格 显示答案 · 1–4 评分 · 忘了会让它排到本轮队尾再练一次</p>';
-
-  if (!session.revealed && settings.autoAudio && isSpeechAvailable()) speak(word.ru);
+  if (study.detail) { paintStudyDetail(host); return; }
+  if (study.index >= study.items.length) { paintStudyDone(host); return; }
+  const item = study.items[study.index];
+  if (!store.word(item.id)) { study.index += 1; paintStudy(host); return; }
+  if (item.kind === 'review') paintReviewCard(host, item);
+  else paintLearnCard(host, item);
 }
 
-function applyStudyGrade(value) {
-  const session = study;
-  if (!session || !session.revealed || session.index >= session.items.length) return;
-  const item = session.items[session.index];
-  session.answered += 1;
-  if (value >= 2) session.correct += 1;
-  if (value === 0) {
-    session.items.push({ id: item.id, kind: 'review' });
-    session.requeued += 1;
+function paintLearnCard(host, item) {
+  const word = store.word(item.id);
+  const stage = item.stage || 0;
+  const card = store.cardOf(item.id);
+  const unit = store.unitOf(item.id);
+  const position = Math.min(study.doneWords + 1, study.totalWords);
+  const stageCount = study.stageCount;
+  const head = '<div class="study-head">' +
+    '<span class="study-count">' + position + ' / ' + study.items.length + '</span>' +
+    '<span class="study-unit">' + ui.esc(unit ? unit.title : '') + '</span>' +
+    '<span class="tag study-kind tag--learning">新词</span>' +
+  '</div>' +
+  '<div class="bar study-bar"><i style="width:' + ui.pct(study.index, study.items.length) + '%"></i></div>' +
+  '<p class="study-stage">第 ' + (stage + 1) + ' / ' + stageCount + ' 阶段</p>';
+
+  if (stage === 0) {
+    if (!item.choices) item.choices = buildChoices(word, store.words);
+    const feedback = study.feedback;
+    const options = item.choices.options.map((option, index) => {
+      let cls = 'choice';
+      if (feedback) {
+        if (index === feedback.correctIndex) cls += ' choice--correct';
+        else if (index === feedback.selectedIndex) cls += ' choice--wrong';
+      }
+      return '<button type="button" class="' + cls + '" data-choice="' + index + '">' +
+        '<span class="choice-zh">' + ui.esc(option.zh) + '</span>' +
+      '</button>';
+    }).join('');
+    host.innerHTML = head +
+      '<div class="study-card study-card--choice">' +
+        '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
+        '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
+        '<p class="study-hint">先回想词义再选择；想不起来可以点「看答案」。</p>' +
+        '<div class="choices">' + options + '</div>' +
+      '</div>' +
+      (feedback ? '<div class="study-feedback">' + (feedback.ok ? '选对了。' : '选错了，正确释义是「' + ui.esc(word.zh) + '」。') + '<button type="button" class="btn btn-primary" data-study-continue>继续</button></div>' : '<p class="study-foot small muted">点一个选项，或按 1–4。</p>');
+    if (!feedback && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
+    return;
   }
+
+  if (stage === 1 || stage === 2) {
+    const showRu = stage === 1;
+    const example = word.example && word.example.ru ? '<div class="study-example"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>' : '';
+    host.innerHTML = head +
+      '<div class="study-card">' +
+        (showRu ? '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div><div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
+        example +
+        '<p class="study-hint">' + (showRu ? '看俄语，想中文；想起来选「认识」，想不起来选「不认识」。' : '看中文，想俄语；想起俄语选「认识」，想不起来选「不认识」。') + '</p>' +
+      '</div>' +
+      '<div class="binary-actions">' +
+        '<button type="button" class="btn btn-primary" data-study-known>认识</button>' +
+        '<button type="button" class="btn btn-danger" data-study-unknown>不认识</button>' +
+      '</div>' +
+      '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.forgot + ' 不认识').toUpperCase() + '</p>';
+    if (showRu && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
+    return;
+  }
+
+  host.innerHTML = head +
+    '<div class="study-card">' +
+      '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>' +
+      '<p class="study-hint">看中文，写出俄语单词。</p>' +
+      '<input class="input input--ru" id="study-spell" lang="ru" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入俄语单词" />' +
+      '<div class="study-actions"><button type="button" class="btn btn-primary" data-spell-submit>提交</button></div>' +
+    '</div>' +
+    '<p class="study-foot small muted">回车提交；想不起来也没关系，答错会从头再来。</p>';
+  const input = host.querySelector('#study-spell');
+  if (input) setTimeout(() => input.focus(), 30);
+}
+
+function paintReviewCard(host, item) {
+  const word = store.word(item.id);
+  const unit = store.unitOf(item.id);
+  const position = Math.min(study.doneWords + 1, study.totalWords);
+  const buttons = REVIEW_GRADES.map((grade) =>
+    '<button type="button" class="grade grade--' + (grade.g === 2 ? 'good' : grade.g === 1 ? 'hard' : 'again') + '" data-review-grade="' + grade.g + '">' +
+      '<span class="grade-label">' + grade.label + '</span><span class="grade-iv">' + ui.esc(grade.hint) + '</span><kbd>' + (grade.g === 2 ? store.settings.reviewKeys.known : grade.g === 1 ? store.settings.reviewKeys.fuzzy : store.settings.reviewKeys.forgot).toUpperCase() + '</kbd>' +
+    '</button>'
+  ).join('');
+  host.innerHTML =
+    '<div class="study-head"><span class="study-count">' + position + ' / ' + study.items.length + '</span><span class="study-unit">' + ui.esc(unit ? unit.title : '') + '</span><span class="tag study-kind tag--review">复习</span></div>' +
+    '<div class="bar study-bar"><i style="width:' + ui.pct(study.index, study.items.length) + '%"></i></div>' +
+    '<div class="study-card">' +
+      '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
+      '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
+      '<p class="study-hint">瞬间想起词义选「认识」；思考后想起选「模糊」；想不起来选「忘记了」。</p>' +
+    '</div>' +
+    '<div class="grades grades--review">' + buttons + '</div>' +
+    '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.fuzzy + ' 模糊 · ' + store.settings.reviewKeys.forgot + ' 忘记了').toUpperCase() + '</p>';
+}
+
+function chooseMeaning(index) {
+  const item = currentStudyItem();
+  if (!item || !item.choices || study.feedback) return;
+  const correct = item.choices.correctIndex;
+  study.feedback = { selectedIndex: index, correctIndex: correct, ok: index === correct };
+  paintStudy(study.host);
+}
+
+function finishLearnAnswer(ok) {
+  const item = currentStudyItem();
+  if (!item) return;
+  const stage = item.stage || 0;
   try {
-    store.grade(item.id, value);
+    store.learnCard(item.id, !!ok, undefined, { stageCount: study.stageCount });
   } catch (err) {
-    ui.toast('评分保存失败：' + (err && err.message ? err.message : '未知错误'), { type: 'error' });
+    ui.toast('保存失败：' + (err && err.message ? err.message : '未知错误'), { type: 'error' });
+    return;
   }
-  session.index += 1;
-  session.revealed = false;
-  paintStudy(session.host);
+  const card = store.cardOf(item.id);
+  study.answered += 1;
+  if (ok) study.correct += 1;
+  let requeue = null;
+  if (card.phase !== 'review') {
+    requeue = { id: item.id, kind: 'learn', stage: ok ? Math.min(study.stageCount - 1, stage + 1) : 0, fromReview: !!item.fromReview };
+  }
+  study.detail = { item: item, card: card, ok: !!ok, requeue: requeue, kind: 'learn' };
+  study.feedback = null;
+  paintStudy(study.host);
+}
+
+function submitSpelling() {
+  const item = currentStudyItem();
+  if (!item) return;
+  const input = study.host.querySelector('#study-spell');
+  const value = input ? input.value : '';
+  const word = store.word(item.id);
+  finishLearnAnswer(!!checkAnswer(value, word));
+}
+
+function finishReview(gradeValue) {
+  const item = currentStudyItem();
+  if (!item || item.kind !== 'review') return;
+  try {
+    store.reviewCard(item.id, gradeValue);
+  } catch (err) {
+    ui.toast('保存失败：' + (err && err.message ? err.message : '未知错误'), { type: 'error' });
+    return;
+  }
+  const card = store.cardOf(item.id);
+  study.answered += 1;
+  if (gradeValue === 2) study.correct += 1;
+  let requeue = null;
+  if (gradeValue !== 2) requeue = { id: item.id, kind: 'learn', stage: 0, fromReview: true };
+  study.detail = { item: item, card: card, ok: gradeValue === 2, requeue: requeue, kind: 'review', reviewGrade: gradeValue };
+  paintStudy(study.host);
+}
+
+function fixReview() {
+  if (!study || !study.detail || study.detail.kind !== 'review') return;
+  const detail = study.detail;
+  try {
+    const card = store.fixReviewCard(detail.item.id);
+    detail.card = card;
+    detail.reviewGrade = 0;
+    detail.ok = false;
+    if (!detail.requeue) detail.requeue = { id: detail.item.id, kind: 'learn', stage: 0, fromReview: true };
+    paintStudy(study.host);
+  } catch (err) {
+    ui.toast('修改失败：' + (err && err.message ? err.message : '未知错误'), { type: 'error' });
+  }
+}
+
+function finishStudyDetail() {
+  if (!study || !study.detail) return;
+  const detail = study.detail;
+  if (detail.requeue) {
+    study.items.push(detail.requeue);
+    study.requeued += 1;
+  } else {
+    study.doneWords += 1;
+  }
+  study.detail = null;
+  study.index += 1;
+  paintStudy(study.host);
+}
+
+function studyDetailHTML(word, detail) {
+  const card = detail.card || store.cardOf(word.id);
+  const mark = detail.kind === 'review'
+    ? (detail.reviewGrade === 2 ? '<span class="detail-mark detail-mark--ok">✓ 认识</span>' : detail.reviewGrade === 1 ? '<span class="detail-mark detail-mark--warn">△ 模糊</span>' : '<span class="detail-mark detail-mark--bad">✕ 忘记了</span>')
+    : (detail.ok ? '<span class="detail-mark detail-mark--ok">✓ 通过</span>' : '<span class="detail-mark detail-mark--bad">✕ 需要重来</span>');
+  const syl = syllabifyRu(word.stress || word.ru);
+  const example = word.example && word.example.ru
+    ? '<div class="study-example"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>'
+    : '';
+  return '<div class="detail-word"><span lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span>' + speakBtnHTML(word.ru, 'speak-btn--lg') + '</div>' +
+    (syl.includes('·') ? '<p class="detail-syllables" lang="ru">音节：' + ui.esc(syl) + '</p>' : '') +
+    '<p class="detail-zh">' + ui.esc(word.zh) + '</p>' +
+    '<div class="detail-tags"><span class="tag">' + ui.esc(posMeta(word)) + '</span>' + mark + '</div>' +
+    example +
+    '<p class="study-foot small muted">' + (card.phase === 'review' ? '已进入复习队列。' : '这个词会排到队尾再练一次。') + '</p>';
+}
+
+function paintStudyDetail(host) {
+  const detail = study.detail;
+  const word = store.word(detail.item.id);
+  if (!word) { finishStudyDetail(); return; }
+  host.innerHTML = '<div class="card study-detail">' + studyDetailHTML(word, detail) +
+    '<div class="done-actions">' +
+      '<button type="button" class="btn btn-primary" data-study-next>下一词</button>' +
+      (detail.kind === 'review' && detail.reviewGrade === 2 ? '<button type="button" class="btn" data-review-fix>记错了</button>' : '') +
+    '</div>' +
+    '<p class="study-foot small muted">按 A 或回车继续</p></div>';
 }
 
 function paintStudyDone(host) {
@@ -718,10 +924,10 @@ function paintStudyEmpty(host, mode) {
   let text = '到期复习和今天的新词都完成了。去测试巩固记忆，或者休息一下。';
   if (mode === 'new') {
     title = '暂时没有新词可学';
-    text = newAvail > 0 ? '今天的新词额度已经用完，可以在设置里调整每日新词上限。' : '词库里的新词都学过了，去复习或测试吧。';
+    text = newAvail > 0 ? '今天的新词额度已经用完，可以在设置里调整每组学习量。' : '词库里的新词都学过了，去复习或测试吧。';
   } else if (mode === 'review') {
     title = '没有到期需要复习的词';
-    text = due > 0 ? '今天的复习额度已经用完，可以在设置里调整每日复习上限。' : '所有卡片都还没到复习时间，去学点新词吧。';
+    text = due > 0 ? '今天的复习额度已经用完，可以在设置里调整每组复习量。' : '所有卡片都还没到复习时间，去学点新词吧。';
   }
   const switchHTML = mode === 'new'
     ? '<a class="btn btn-ghost" href="#/study?mode=review">去复习</a>'
@@ -1242,6 +1448,7 @@ function openWordDetail(id) {
       speakBtnHTML(word.ru, 'speak-btn--lg') + '</div>' +
     (store.settings.ruFont === 'both' ? '<p class="detail-word-print" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</p>' : '') +
     (word.tr ? '<p class="detail-tr">' + ui.esc(word.tr) + '</p>' : '') +
+    (syllabifyRu(word.stress || word.ru).includes('·') ? '<p class="detail-syllables" lang="ru">音节：' + ui.esc(syllabifyRu(word.stress || word.ru)) + '</p>' : '') +
     '<p class="detail-zh">' + ui.esc(word.zh) + '</p>' +
     '<div class="detail-tags">' +
       '<span class="tag">' + ui.esc(posMeta(word)) + '</span>' +
@@ -1548,6 +1755,59 @@ function viewSettings(root) {
       '</div>' +
 
       '<div class="card">' +
+        '<h3 class="card-title">学习流程</h3>' +
+        '<div class="setting-row setting-row--stack">' +
+          '<span>学习模式</span>' +
+          '<div class="segmented" role="group" aria-label="学习模式">' +
+            '<button type="button" class="segment' + (settings.learnMode === 'rich' ? ' is-active' : '') + '" data-learn-mode-opt="rich" aria-pressed="' + (settings.learnMode === 'rich') + '">丰富</button>' +
+            '<button type="button" class="segment' + (settings.learnMode === 'simple' ? ' is-active' : '') + '" data-learn-mode-opt="simple" aria-pressed="' + (settings.learnMode === 'simple') + '">简洁</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<label for="set-session-new">每组新学数量</label>' +
+          '<select class="select" id="set-session-new">' +
+            [5, 10, 15, 20].map((n) => '<option value="' + n + '"' + (Number(settings.sessionNewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<label for="set-session-review">每组复习数量</label>' +
+          '<select class="select" id="set-session-review">' +
+            [10, 15, 20, 40].map((n) => '<option value="' + n + '"' + (Number(settings.sessionReviewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<span>学习后整组拼写</span>' +
+          '<label class="switch"><input type="checkbox" id="set-spell-learn"' + (settings.spellLearn ? ' checked' : '') + ' aria-label="学习后整组拼写" /><span class="switch-track"></span></label>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<span>复习后整组拼写</span>' +
+          '<label class="switch"><input type="checkbox" id="set-spell-review"' + (settings.spellReview ? ' checked' : '') + ' aria-label="复习后整组拼写" /><span class="switch-track"></span></label>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<span>此设备启用拼写</span>' +
+          '<label class="switch"><input type="checkbox" id="set-spell-device"' + (deviceSpellEnabled() ? ' checked' : '') + ' aria-label="此设备启用拼写" /><span class="switch-track"></span></label>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<label for="set-key-known">复习键 · 认识</label>' +
+          '<select class="select" id="set-key-known">' +
+            ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.known === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<label for="set-key-fuzzy">复习键 · 模糊</label>' +
+          '<select class="select" id="set-key-fuzzy">' +
+            ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.fuzzy === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<label for="set-key-forgot">复习键 · 忘记了</label>' +
+          '<select class="select" id="set-key-forgot">' +
+            ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.forgot === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
+          '</select>' +
+        '</div>' +
+        '<p class="card-note">每组数量对下一次进入学习/复习生效；电脑端默认跳过拼写，可在这里打开。账号同步只同步上面的学习模式、组量、拼写开关，设备拼写只存本机。</p>' +
+      '</div>' +
+      '<div class="card">' +
         '<h3 class="card-title">账号同步</h3>' +
         '<div id="sync-panel"></div>' +
       '</div>' +
@@ -1577,6 +1837,36 @@ function viewSettings(root) {
       '</div>' +
     '</section>';
 
+  const bindKeySelect = (id, action) => {
+    const el = root.querySelector('#' + id);
+    if (!el) return;
+    el.addEventListener('change', () => {
+      store.setSettings({ reviewKeys: { ...store.settings.reviewKeys, [action]: el.value } });
+    });
+  };
+  bindKeySelect('set-key-known', 'known');
+  bindKeySelect('set-key-fuzzy', 'fuzzy');
+  bindKeySelect('set-key-forgot', 'forgot');
+  const sessionNew = root.querySelector('#set-session-new');
+  if (sessionNew) sessionNew.addEventListener('change', () => store.setSettings({ sessionNewCount: Number(sessionNew.value) }));
+  const sessionReview = root.querySelector('#set-session-review');
+  if (sessionReview) sessionReview.addEventListener('change', () => store.setSettings({ sessionReviewCount: Number(sessionReview.value) }));
+  bindToggle(root.querySelector('#set-spell-learn'), 'spellLearn');
+  bindToggle(root.querySelector('#set-spell-review'), 'spellReview');
+  const spellDevice = root.querySelector('#set-spell-device');
+  if (spellDevice) spellDevice.addEventListener('change', () => setDeviceSpell(!!spellDevice.checked));
+  const learnModeButtons = root.querySelectorAll('[data-learn-mode-opt]');
+  for (const button of learnModeButtons) {
+    button.addEventListener('click', () => {
+      const value = button.getAttribute('data-learn-mode-opt') === 'simple' ? 'simple' : 'rich';
+      store.setSettings({ learnMode: value });
+      for (const node of learnModeButtons) {
+        const active = node === button;
+        node.classList.toggle('is-active', active);
+        node.setAttribute('aria-pressed', String(active));
+      }
+    });
+  }
   bindNumberInput(root.querySelector('#set-new'), 'newPerDay', 0, 200);
   bindNumberInput(root.querySelector('#set-review'), 'reviewPerDay', 0, 1000);
   bindToggle(root.querySelector('#set-translit'), 'showTranslit');

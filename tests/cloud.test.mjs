@@ -127,7 +127,7 @@ test('登录保存会话并推首份进度', async () => {
   const push = fake.calls.find((c) => c.method === 'POST' && c.path.startsWith('/rest/v1/progress'));
   assert.ok(push, '应该向 progress 表 POST 一条进度');
   assert.equal(push.body.user_id, 'user-1');
-  assert.equal(push.body.data.schema, 1);
+  assert.equal(push.body.data.schema, 2);
   assert.equal(fake.rows.length, 1);
 });
 

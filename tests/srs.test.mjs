@@ -69,10 +69,10 @@ test('isDue 到期判断', () => {
   assert.equal(isDue(c, T0 + DAY_MS), true);
 });
 
-test('isMastered 需要 21 天以上', () => {
-  const c = { ...newCard(T0), reps: 6, interval: 21, ease: 2.5, lapses: 0 };
+test('isMastered 需要 42 天以上', () => {
+  const c = { ...newCard(T0), reps: 6, interval: 42, ease: 2.5, lapses: 0, phase: 'review' };
   assert.equal(isMastered(c), true);
-  assert.equal(isMastered({ ...c, lapses: 5 }), false);
+  assert.equal(isMastered({ ...c, interval: 41 }), false);
   assert.equal(statusOf(c), 'mastered');
 });
 

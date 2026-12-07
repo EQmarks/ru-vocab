@@ -2151,6 +2151,13 @@ html[data-ru-font="both"] .word-ru {
   letter-spacing: 0.02em;
 }
 
+.detail-syllables {
+  margin: 2px 0 0;
+  color: var(--muted, #6b7280);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .detail-zh {
   font-size: 17px;
   line-height: 1.5;
@@ -2382,6 +2389,12 @@ html[data-ru-font="both"] .word-ru {
 .setting-row > label,
 .setting-row > span:first-child {
   font-size: 14.5px;
+  white-space: nowrap;
+}
+
+.setting-row .select {
+  width: 140px;
+  max-width: 45%;
 }
 
 .setting-row--stack {
@@ -2662,4 +2675,98 @@ html[data-ru-font="both"] .word-ru {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+
+/* ==================== 10. 四阶段学习 ==================== */
+
+.study-stage {
+  margin: 0 0 var(--sp-2);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.study-card--choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.choices {
+  display: grid;
+  gap: 10px;
+  margin-top: var(--sp-2);
+}
+
+.choice {
+  width: 100%;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice:hover {
+  border-color: var(--accent);
+}
+
+.choice--correct {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.choice--wrong {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.study-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+  font-size: 14px;
+}
+
+.binary-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+.study-zh--prompt {
+  font-size: clamp(22px, 6vw, 30px);
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  padding: var(--sp-4) 0;
+}
+
+.grades--review {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.detail-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.detail-mark--ok { color: #166534; background: rgba(22, 163, 74, 0.12); }
+.detail-mark--warn { color: #92400e; background: rgba(217, 119, 6, 0.14); }
+.detail-mark--bad { color: #991b1b; background: rgba(220, 38, 38, 0.12); }
+
+.study-detail .done-actions {
+  margin-top: var(--sp-4);
 }

@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { advanceLearning, applyReview, newCard, DAY_MS, statusOf, isDue } from '../public/js/srs.js';
+import { createStore } from '../public/js/store.js';
+
+const T0 = new Date('2026-12-07T10:00:00+08:00').getTime();
+const WORDS = { version: 1, units: [{ id: 'u01', title: '第1课', words: [
+  { id: 'u01-001', ru: 'дом', stress: 'дом', tr: 'dom', zh: '房子', pos: '名词', level: 1 },
+  { id: 'u01-002', ru: 'стол', stress: 'сто́л', tr: 'stol', zh: '桌子', pos: '名词', level: 2 },
+  { id: 'u01-003', ru: 'окно', stress: 'окно́', tr: 'okno', zh: '窗户', pos: '名词', level: 2 },
+]}]};
+
+function memStorage() {
+  const m = new Map();
+  return { getItem: (k) => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+}
+
+test('四阶段连续答对 4 次完成，首复 2 天', () => {
+  let c = newCard(T0);
+  for (let i = 1; i <= 3; i++) {
+    c = advanceLearning(c, true, T0 + i);
+    assert.equal(c.phase, 'learning');
+    assert.equal(c.streak, i);
+  }
+  c = advanceLearning(c, true, T0 + 4);
+  assert.equal(c.phase, 'review');
+  assert.equal(c.stage, 4);
+  assert.equal(c.interval, 2);
+  assert.equal(c.ease, 2.5);
+  assert.equal(c.due, T0 + 4 + 2 * DAY_MS);
+  assert.equal(isDue(c, T0 + 4 + 2 * DAY_MS), true);
+});
+
+test('答错清零并从阶段 1 重来，学习完成后首复 1 天', () => {
+  let c = advanceLearning(newCard(T0), true, T0 + 1);
+  c = advanceLearning(c, true, T0 + 2);
+  c = advanceLearning(c, false, T0 + 3);
+  assert.equal(c.phase, 'learning');
+  assert.equal(c.stage, 0);
+  assert.equal(c.streak, 0);
+  assert.equal(c.learnErrors, 1);
+  for (let i = 0; i < 4; i++) c = advanceLearning(c, true, T0 + 10 + i);
+  assert.equal(c.phase, 'review');
+  assert.equal(c.interval, 1);
+  assert.equal(c.ease, 2.3);
+});
+
+test('拼写关闭时 3 阶段完成', () => {
+  let c = newCard(T0);
+  for (let i = 0; i < 3; i++) c = advanceLearning(c, true, T0 + i, { stageCount: 3 });
+  assert.equal(c.phase, 'review');
+  assert.equal(c.stage, 3);
+  assert.equal(c.interval, 2);
+});
+
+test('复习认识延长间隔，模糊/忘记回学习', () => {
+  let c = { ...newCard(T0), phase: 'review', reps: 1, interval: 2, ease: 2.5, due: T0 };
+  const known = applyReview(c, 2, T0);
+  assert.equal(known.phase, 'review');
+  assert.equal(known.interval, 5);
+  assert.equal(known.ease, 2.6);
+
+  const fuzzy = applyReview(c, 1, T0);
+  assert.equal(fuzzy.phase, 'learning');
+  assert.equal(fuzzy.stage, 0);
+  assert.equal(fuzzy.ease, 2.35);
+
+  const forgot = applyReview(c, 0, T0);
+  assert.equal(forgot.phase, 'learning');
+  assert.equal(forgot.lapses, 1);
+  assert.equal(forgot.ease, 2.2);
+});
+
+test('store 学习/复习入口与旧卡迁移', async () => {
+  const storage = memStorage();
+  storage.setItem('rv.state.v1', JSON.stringify({
+    schema: 1,
+    updatedAt: T0,
+    cards: { 'u01-001': { ease: 2.5, interval: 3, due: T0, reps: 2, lapses: 0, correct: 2, wrong: 0, last: T0, updatedAt: T0 } },
+    customWords: [], settings: {}, stats: { days: {} }, meta: {},
+  }));
+  const store = createStore({ storage, now: () => T0 });
+  await store.init({ words: WORDS, fetchImpl: null });
+  const old = store.cardOf('u01-001');
+  assert.equal(old.phase, 'review');
+  assert.equal(old.stage, 4);
+  assert.equal(statusOf(old), 'review');
+
+  for (let i = 0; i < 4; i++) store.learnCard('u01-002', true, T0 + i, { stageCount: 4 });
+  const learned = store.cardOf('u01-002');
+  assert.equal(learned.phase, 'review');
+  const reviewed = store.reviewCard('u01-002', 2, T0 + 10);
+  assert.equal(reviewed.interval, 5);
+  assert.equal(store.todayStat(T0).review, 1);
+});
