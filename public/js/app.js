@@ -1,16 +1,16 @@
 // public/js/app.js — 俄语背单词 SPA：hash 路由 + 六个视图 + 交互
-// 纯浏览器 ESM，无打包、无外部依赖。依赖 store / srs / sync / sync-ui 的契约接口。
+// 纯浏览器 ESM，无打包、无外部依赖。依赖 store / srs / cloud / cloud-ui 的契约接口。
 
 import { store } from './store.js';
-import { sync } from './sync.js';
-import { mountSyncPanel } from './sync-ui.js';
+import { sync } from './cloud.js';
+import { mountCloudPanel } from './cloud-ui.js';
 import { GRADES, preview, checkAnswer } from './srs.js';
 import { speak, isSpeechAvailable, prepareSpeech, stopSpeaking } from './audio.js';
 import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -1548,7 +1548,7 @@ function viewSettings(root) {
       '</div>' +
 
       '<div class="card">' +
-        '<h3 class="card-title">同步</h3>' +
+        '<h3 class="card-title">账号同步</h3>' +
         '<div id="sync-panel"></div>' +
       '</div>' +
 
@@ -1573,7 +1573,7 @@ function viewSettings(root) {
           '<li><span>存储占用</span><b data-about-size>' + ui.esc(estimateStorage()) + '</b></li>' +
           '<li><span>设备</span><b data-about-device>' + ui.esc(store.meta && store.meta.deviceName ? store.meta.deviceName : '—') + '</b></li>' +
         '</ul>' +
-        '<p class="card-note">纯静态 PWA，零依赖。词库与进度默认只保存在本机，配置同步后才会写入 GitHub 私有仓库。</p>' +
+        '<p class="card-note">纯静态 PWA，零依赖。词库与进度默认只保存在本机，登录账号后才会同步到云端。</p>' +
       '</div>' +
     '</section>';
 
@@ -1684,7 +1684,7 @@ function viewSettings(root) {
     clearBtn.addEventListener('click', async () => {
       const confirmed = await ui.confirmDialog({
         title: '清除本机数据',
-        message: '会删除本机保存的学习进度、自定义生词与设置（不会动云端备份）。此操作不可恢复，建议先导出备份。',
+        message: '会删除本机保存的学习进度、自定义生词与设置（不会动云端账号里的进度）。此操作不可恢复，建议先导出备份。',
         confirmText: '清除',
         danger: true,
       });
@@ -1773,13 +1773,13 @@ function mountSyncPanelInto(root) {
   if (!panel) return null;
   let handle = null;
   try {
-    handle = mountSyncPanel(panel);
+    handle = mountCloudPanel(panel);
   } catch (err) {
-    panel.innerHTML = '<p class="small muted">同步面板暂时不可用。</p>';
+    panel.innerHTML = '<p class="small muted">账号同步面板暂时不可用。</p>';
     return null;
   }
   if (!panel.textContent || !panel.textContent.trim()) {
-    panel.innerHTML = '<p class="small muted">同步功能尚未就绪，当前进度只保存在本机，可先导出备份。</p>';
+    panel.innerHTML = '<p class="small muted">账号同步功能尚未就绪，当前进度只保存在本机，可先导出备份。</p>';
   }
   return handle && typeof handle.destroy === 'function' ? handle : null;
 }

@@ -1,7 +1,7 @@
 // public/sw.js — Service Worker：静态资源先缓存、后台更新；导航与词库网络优先。
 // 只处理同源 GET；api.github.com 等跨域请求完全不拦截。
 
-const VERSION = 'v1.0.17';
+const VERSION = 'v1.0.18';
 const SHELL_CACHE = 'rv-shell-' + VERSION;
 const DATA_CACHE = 'rv-data-' + VERSION;
 const AUDIO_CACHE = 'rv-audio-v3';
@@ -16,8 +16,8 @@ const SHELL_ASSETS = [
   './js/audio.js',
   './js/store.js',
   './js/srs.js',
-  './js/sync.js',
-  './js/sync-ui.js',
+  './js/cloud.js',
+  './js/cloud-ui.js',
   './fonts/rv-sans.woff2',
   './fonts/rv-serif.woff2',
   './fonts/rv-hand.woff2',
