@@ -11,7 +11,7 @@ import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.3';
+const APP_VERSION = '1.5.4';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -752,7 +752,7 @@ function paintLearnCard(host, item) {
       '</div>' +
       '<div class="binary-actions">' +
         '<button type="button" class="btn btn-primary" data-study-known>认识</button>' +
-        '<button type="button" class="btn btn-danger" data-study-unknown>不认识</button>' +
+        '<button type="button" class="btn" data-study-unknown>不认识</button>' +
       '</div>' +
       '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.forgot + ' 不认识').toUpperCase() + '</p>';
     if (showRu && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);

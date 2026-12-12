@@ -2744,9 +2744,15 @@ html[data-ru-font="both"] .word-ru {
 
 .binary-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-3);
+  grid-template-columns: 1fr;
+  gap: 10px;
   margin-top: var(--sp-3);
+}
+
+@media (min-width: 560px) {
+  .binary-actions {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .study-zh--prompt {
@@ -2923,7 +2929,7 @@ html[data-ru-font="both"] .word-ru {
 }
 
 .study-card--detail {
-  min-height: min(52vh, 420px);
+  min-height: min(56vh, 440px);
   justify-content: center;
   cursor: default;
 }
@@ -2960,7 +2966,7 @@ html[data-ru-font="both"] .word-ru {
 }
 
 .detail-actions--two {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
 }
 
 .detail-actions .btn {
