@@ -2871,3 +2871,98 @@ html[data-ru-font="both"] .word-ru {
     font-size: 14px;
   }
 }
+
+
+/* 四阶段进度 + 详情页与复习卡统一 */
+
+.stage-progress {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin: 4px 0 10px;
+}
+
+.stage-step {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.stage-step i {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--muted-soft);
+  transition: background 0.15s ease;
+}
+
+.stage-step span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-step.is-done i,
+.stage-step.is-active i {
+  background: var(--accent);
+}
+
+.stage-step.is-done span {
+  color: var(--ink);
+}
+
+.stage-step.is-active span {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.study-card--detail {
+  min-height: min(52vh, 420px);
+  justify-content: center;
+  cursor: default;
+}
+
+.detail-syllables--center,
+.detail-zh--center {
+  text-align: center;
+}
+
+.detail-tags--center {
+  justify-content: center;
+}
+
+.study-example--center {
+  align-items: center;
+  text-align: center;
+}
+
+.study-hint--detail {
+  margin-top: var(--sp-2);
+  text-align: center;
+}
+
+.study-detail .study-foot {
+  text-align: center;
+}
+
+.detail-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  width: 100%;
+  margin-top: var(--sp-3);
+}
+
+.detail-actions--two {
+  grid-template-columns: 1fr 1fr;
+}
+
+.detail-actions .btn {
+  min-height: 52px;
+}
