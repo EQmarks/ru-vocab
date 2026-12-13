@@ -11,7 +11,7 @@ import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.4';
+const APP_VERSION = '1.5.5';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -727,6 +727,7 @@ function paintLearnCard(host, item) {
       }
       return '<button type="button" class="' + cls + '" data-choice="' + index + '">' +
         '<span class="choice-zh">' + ui.esc(option.zh) + '</span>' +
+        '<kbd class="key-hint">' + (index + 1) + '</kbd>' +
       '</button>';
     }).join('');
     host.innerHTML = head +
@@ -751,8 +752,8 @@ function paintLearnCard(host, item) {
         '<p class="study-hint">' + (showRu ? '看俄语，想中文；想起来选「认识」，想不起来选「不认识」。' : '看中文，想俄语；想起俄语选「认识」，想不起来选「不认识」。') + '</p>' +
       '</div>' +
       '<div class="binary-actions">' +
-        '<button type="button" class="btn btn-primary" data-study-known>认识</button>' +
-        '<button type="button" class="btn" data-study-unknown>不认识</button>' +
+        '<button type="button" class="btn btn-primary" data-study-known>认识<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
+        '<button type="button" class="btn" data-study-unknown>不认识<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' +
       '</div>' +
       '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.forgot + ' 不认识').toUpperCase() + '</p>';
     if (showRu && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
@@ -764,7 +765,7 @@ function paintLearnCard(host, item) {
       '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>' +
       '<p class="study-hint">看中文，写出俄语单词。</p>' +
       '<input class="input input--ru" id="study-spell" lang="ru" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入俄语单词" />' +
-      '<div class="study-actions"><button type="button" class="btn btn-primary" data-spell-submit>提交</button></div>' +
+      '<div class="study-actions"><button type="button" class="btn btn-primary" data-spell-submit>提交<kbd class="key-hint">Enter</kbd></button></div>' +
     '</div>' +
     '<p class="study-foot small muted">回车提交；想不起来也没关系，答错会从头再来。</p>';
   const input = host.querySelector('#study-spell');
@@ -907,7 +908,7 @@ function paintStudyDetail(host) {
     '<div class="study-detail">' +
       studyDetailHTML(word, detail) +
       '<div class="detail-actions' + (hasFix ? ' detail-actions--two' : '') + '">' +
-        '<button type="button" class="btn btn-primary" data-study-next>下一词</button>' +
+        '<button type="button" class="btn btn-primary" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
         (hasFix ? '<button type="button" class="btn" data-review-fix>记错了</button>' : '') +
       '</div>' +
       '<p class="study-foot small muted">按 A 或回车继续</p>' +
