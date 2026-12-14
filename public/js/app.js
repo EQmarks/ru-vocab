@@ -11,7 +11,7 @@ import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.6';
+const APP_VERSION = '1.5.7';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -586,6 +586,7 @@ function viewStudy(root, params) {
     if (event.target.closest('[data-speak]')) return;
     if (event.target.closest('[data-study-next]')) { finishStudyDetail(); return; }
     if (event.target.closest('[data-review-fix]')) { fixReview(); return; }
+    if (event.target.closest('[data-study-reveal]')) { finishLearnAnswer(false); return; }
     if (event.target.closest('[data-study-continue]')) { finishLearnAnswer(study.feedback && study.feedback.ok); return; }
     if (event.target.closest('[data-study-known]')) { finishLearnAnswer(true); return; }
     if (event.target.closest('[data-study-unknown]')) { finishLearnAnswer(false); return; }
@@ -598,12 +599,14 @@ function viewStudy(root, params) {
   };
 
   const onKey = (event) => {
-    if (ui.hasOpenModal()) return;
+    if (ui.hasOpenModal() || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const tag = event.target && event.target.tagName ? event.target.tagName : '';
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && event.key !== 'Enter') return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && event.target.id !== 'study-spell') return;
+    if (event.key === 'Enter' && /^(BUTTON|A)$/.test(tag)) return;
     if (!study) return;
     const keys = store.settings.reviewKeys || { known: 'a', fuzzy: 'w', forgot: 'd' };
     if (study.detail) {
+      if (study.detail.reviewGrade === 2 && event.key.toLowerCase() === keys.forgot) { event.preventDefault(); fixReview(); return; }
       if (event.key === 'Enter' || event.key.toLowerCase() === keys.known) { event.preventDefault(); finishStudyDetail(); }
       return;
     }
@@ -652,9 +655,13 @@ function viewStudy(root, params) {
 function createStudySession(mode, host) {
   const raw = store.buildSession(mode);
   const stageCount = store.settings.spellLearn && deviceSpellEnabled() ? 4 : 3;
-  const items = raw.items.map((item) => item.kind === 'review'
-    ? { id: item.id, kind: 'review' }
-    : { id: item.id, kind: 'learn', stage: 0, fromReview: false });
+  const items = raw.items.map((item) => {
+    const card = store.cardOf(item.id);
+    const inLearning = card && !card.deleted && card.phase === 'learning';
+    if (item.kind === 'review' && !inLearning) return { id: item.id, kind: 'review' };
+    const stage = inLearning ? Math.min(card.stage, card.streak, stageCount - 1) : 0;
+    return { id: item.id, kind: 'learn', stage, fromReview: item.kind === 'review' };
+  });
   return {
     mode: mode,
     host: host,
@@ -711,10 +718,9 @@ function stageProgressHTML(stage, stageCount) {
 function paintLearnCard(host, item) {
   const word = store.word(item.id);
   const stage = item.stage || 0;
-  const card = store.cardOf(item.id);
   const unit = store.unitOf(item.id);
   const stageCount = study.stageCount;
-  const head = studyHeadHTML('新词', unit) + stageProgressHTML(stage, stageCount);
+  const head = studyHeadHTML(item.fromReview ? '复习' : '新词', unit) + stageProgressHTML(stage, stageCount);
 
   if (stage === 0) {
     if (!item.choices) item.choices = buildChoices(word, store.words);
@@ -734,21 +740,20 @@ function paintLearnCard(host, item) {
       '<div class="study-card study-card--choice">' +
         '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
         '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
-        '<p class="study-hint">先回想词义再选择；想不起来可以点「看答案」。</p>' +
+        '<p class="study-hint">选出这个词的中文释义。</p>' +
         '<div class="choices">' + options + '</div>' +
       '</div>' +
-      (feedback ? '<div class="study-feedback">' + (feedback.ok ? '选对了。' : '选错了，正确释义是「' + ui.esc(word.zh) + '」。') + '<button type="button" class="btn btn-primary" data-study-continue>继续</button></div>' : '<p class="study-foot small muted">点一个选项，或按 1–4。</p>');
+      (feedback ? '<div class="study-feedback">' + (feedback.ok ? '选对了。' : '选错了，正确释义是「' + ui.esc(word.zh) + '」。') + '<button type="button" class="btn btn-primary" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button></div>' : '<div class="study-actions"><button type="button" class="btn" data-study-reveal>看答案</button></div>');
+    if (feedback) host.querySelector('[data-study-continue]').focus({ preventScroll: true });
     if (!feedback && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
     return;
   }
 
   if (stage === 1 || stage === 2) {
     const showRu = stage === 1;
-    const example = word.example && word.example.ru ? '<div class="study-example"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>' : '';
     host.innerHTML = head +
       '<div class="study-card">' +
         (showRu ? '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div><div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
-        example +
         '<p class="study-hint">' + (showRu ? '看俄语，想中文；想起来选「认识」，想不起来选「不认识」。' : '看中文，想俄语；想起俄语选「认识」，想不起来选「不认识」。') + '</p>' +
       '</div>' +
       '<div class="binary-actions">' +
@@ -801,8 +806,7 @@ function chooseMeaning(index) {
 
 function finishLearnAnswer(ok) {
   const item = currentStudyItem();
-  if (!item) return;
-  const stage = item.stage || 0;
+  if (!item || item.kind !== 'learn' || study.detail) return;
   try {
     store.learnCard(item.id, !!ok, undefined, { stageCount: study.stageCount });
   } catch (err) {
@@ -814,7 +818,7 @@ function finishLearnAnswer(ok) {
   if (ok) study.correct += 1;
   let requeue = null;
   if (card.phase !== 'review') {
-    requeue = { id: item.id, kind: 'learn', stage: ok ? Math.min(study.stageCount - 1, stage + 1) : 0, fromReview: !!item.fromReview };
+    requeue = { id: item.id, kind: 'learn', stage: Math.min(card.stage, study.stageCount - 1), fromReview: item.fromReview };
   }
   study.detail = { item: item, card: card, ok: !!ok, requeue: requeue, kind: 'learn' };
   study.feedback = null;
@@ -832,7 +836,8 @@ function submitSpelling() {
 
 function finishReview(gradeValue) {
   const item = currentStudyItem();
-  if (!item || item.kind !== 'review') return;
+  if (!item || item.kind !== 'review' || study.detail) return;
+  const previousCard = store.cardOf(item.id);
   try {
     store.reviewCard(item.id, gradeValue);
   } catch (err) {
@@ -844,15 +849,16 @@ function finishReview(gradeValue) {
   if (gradeValue === 2) study.correct += 1;
   let requeue = null;
   if (gradeValue !== 2) requeue = { id: item.id, kind: 'learn', stage: 0, fromReview: true };
-  study.detail = { item: item, card: card, ok: gradeValue === 2, requeue: requeue, kind: 'review', reviewGrade: gradeValue };
+  study.detail = { item: item, card: card, previousCard, ok: gradeValue === 2, requeue: requeue, kind: 'review', reviewGrade: gradeValue };
   paintStudy(study.host);
 }
 
 function fixReview() {
-  if (!study || !study.detail || study.detail.kind !== 'review') return;
+  if (!study || !study.detail || study.detail.reviewGrade !== 2) return;
   const detail = study.detail;
   try {
-    const card = store.fixReviewCard(detail.item.id);
+    const card = store.fixReviewCard(detail.item.id, detail.previousCard, detail.card);
+    study.correct -= 1;
     detail.card = card;
     detail.reviewGrade = 0;
     detail.ok = false;
@@ -883,7 +889,7 @@ function studyDetailHTML(word, detail) {
     ? (detail.reviewGrade === 2 ? '<span class="detail-mark detail-mark--ok">✓ 认识</span>' : detail.reviewGrade === 1 ? '<span class="detail-mark detail-mark--warn">△ 模糊</span>' : '<span class="detail-mark detail-mark--bad">✕ 忘记了</span>')
     : (detail.ok ? '<span class="detail-mark detail-mark--ok">✓ 通过</span>' : '<span class="detail-mark detail-mark--bad">✕ 需要重来</span>');
   const syl = syllabifyRu(word.stress || word.ru);
-  const example = word.example && word.example.ru
+  const example = store.settings.showExample && word.example && word.example.ru
     ? '<div class="study-example study-example--center"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>'
     : '';
   return '<div class="study-card study-card--detail">' +
@@ -901,7 +907,7 @@ function paintStudyDetail(host) {
   const detail = study.detail;
   const word = store.word(detail.item.id);
   if (!word) { finishStudyDetail(); return; }
-  const kind = detail.kind === 'review' ? '复习' : '新词';
+  const kind = detail.kind === 'review' || detail.item.fromReview ? '复习' : '新词';
   const unit = store.unitOf(detail.item.id);
   const hasFix = detail.kind === 'review' && detail.reviewGrade === 2;
   host.innerHTML = studyHeadHTML(kind, unit) +
@@ -909,10 +915,10 @@ function paintStudyDetail(host) {
       studyDetailHTML(word, detail) +
       '<div class="detail-actions' + (hasFix ? ' detail-actions--two' : '') + '">' +
         '<button type="button" class="btn btn-primary" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
-        (hasFix ? '<button type="button" class="btn" data-review-fix>记错了</button>' : '') +
+        (hasFix ? '<button type="button" class="btn" data-review-fix>记错了<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' : '') +
       '</div>' +
-      '<p class="study-foot small muted">按 A 或回车继续</p>' +
     '</div>';
+  host.querySelector('[data-study-next]').focus({ preventScroll: true });
 }
 
 function paintStudyDone(host) {

@@ -402,15 +402,15 @@ export function createStore(options) {
   function buildSession(mode, now) {
     const t = nowNum(now);
     const today = dayStat(t);
-    const reviewCap = Math.min(
-      Math.max(0, Math.round(num(state.settings.sessionReviewCount, 20))),
-      Math.max(0, state.settings.reviewPerDay - today.review)
-    );
+    const reviewGroupSize = state.settings.sessionReviewCount;
     const newCap = Math.min(
       Math.max(0, Math.round(num(state.settings.sessionNewCount, 10))),
       Math.max(0, state.settings.newPerDay - today.new)
     );
-    const reviews = dueIds(t).slice(0, reviewCap);
+    const due = dueIds(t);
+    const relearning = due.filter((id) => state.cards[id].phase === 'learning').slice(0, reviewGroupSize);
+    const reviewCap = Math.min(reviewGroupSize - relearning.length, Math.max(0, state.settings.reviewPerDay - today.review));
+    const reviews = relearning.concat(due.filter((id) => state.cards[id].phase === 'review').slice(0, reviewCap));
     const news = newIds(t).slice(0, newCap);
     let items = [];
     if (mode === 'new') items = news.map((id) => ({ id, kind: 'new' }));
@@ -481,14 +481,20 @@ export function createStore(options) {
     return next;
   }
 
-  function fixReviewCard(id, now) {
+  function fixReviewCard(id, previous, graded, now) {
     const t = nowNum(now);
-    const word = findWord(id);
-    if (!word) throw new Error('未知单词: ' + id);
-    const old = state.cards[id];
-    const next = applyReview(old, 0, t);
+    if (!findWord(id) || !graded || graded.lastRating !== 'known' || state.cards[id] !== graded) {
+      throw new Error('这张卡的复习记录已更新');
+    }
+    const next = applyReview(previous, 0, graded.last);
+    next.updatedAt = Math.max(t, graded.updatedAt + 1);
     state.cards[id] = next;
-    touch(t);
+    const key = dayKey(graded.last);
+    const day = state.stats.days[key];
+    if (day && day.correct > 0) {
+      state.stats.days[key] = { ...day, correct: day.correct - 1, wrong: day.wrong + 1, updatedAt: next.updatedAt };
+    }
+    touch(next.updatedAt);
     return next;
   }
 

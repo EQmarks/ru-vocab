@@ -93,3 +93,31 @@ test('store 学习/复习入口与旧卡迁移', async () => {
   assert.equal(reviewed.interval, 5);
   assert.equal(store.todayStat(T0).review, 1);
 });
+
+test('改判忘记替换原评分，并从复习入口续练', async () => {
+  const storage = memStorage();
+  const store = createStore({ storage, now: () => T0 });
+  await store.init({ words: WORDS, fetchImpl: null });
+  const id = 'u01-001';
+  for (let i = 0; i < 3; i++) store.learnCard(id, true, T0 + i, { stageCount: 3 });
+
+  const previous = store.cardOf(id);
+  const reviewTime = previous.due;
+  const graded = store.reviewCard(id, 2, reviewTime);
+  const fixed = store.fixReviewCard(id, previous, graded, reviewTime + DAY_MS);
+  const expected = applyReview(previous, 0, reviewTime);
+  assert.deepEqual(fixed, { ...expected, updatedAt: reviewTime + DAY_MS });
+  assert.deepEqual(store.todayStat(reviewTime), { new: 0, review: 1, correct: 0, wrong: 1 });
+  assert.equal(store.todayStat(reviewTime + DAY_MS).wrong, 0);
+  assert.throws(() => store.fixReviewCard(id, previous, graded, reviewTime + DAY_MS));
+
+  store.setSettings({ reviewPerDay: 1 }, reviewTime + DAY_MS + 1);
+  store.learnCard(id, true, reviewTime + DAY_MS + 2, { stageCount: 3 });
+  const restored = createStore({ storage, now: () => reviewTime + DAY_MS + 3 });
+  storage.setItem('rv.state.v1', JSON.stringify(store.exportPayload()));
+  await restored.init({ words: WORDS, fetchImpl: null });
+  assert.equal(restored.cardOf(id).stage, 1);
+  assert.deepEqual(restored.buildSession('review', reviewTime + DAY_MS + 3).items, [{ id, kind: 'review' }]);
+  restored.setSettings({ reviewPerDay: 0 }, reviewTime + DAY_MS + 4);
+  assert.deepEqual(restored.buildSession('review', reviewTime + DAY_MS + 4).items, [{ id, kind: 'review' }]);
+});
