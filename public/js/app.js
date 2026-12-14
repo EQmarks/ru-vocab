@@ -11,7 +11,7 @@ import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.8';
+const APP_VERSION = '1.5.9';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -719,6 +719,18 @@ function stageProgressHTML(stage, stageCount) {
   '</div>';
 }
 
+function russianWordHTML(word, className) {
+  const text = ui.stressHTML(word.stress || word.ru);
+  const print = store.settings.ruFont === 'both'
+    ? '<span class="study-word-print" aria-hidden="true">' + text + '</span>' : '';
+  return '<span class="' + className + '" lang="ru">' + text + print + '</span>';
+}
+
+function studyWordHTML(word) {
+  return '<div class="study-word-wrap">' + russianWordHTML(word, 'study-word') +
+    speakBtnHTML(word.ru) + '</div>';
+}
+
 function paintLearnCard(host, item) {
   const word = store.word(item.id);
   const stage = item.stage || 0;
@@ -745,14 +757,13 @@ function paintLearnCard(host, item) {
     const prompt = feedback ? (feedback.ok ? '选对了' : '正确释义是「' + ui.esc(word.zh) + '」') : '选出这个词的中文释义';
     host.innerHTML = head +
       '<div class="study-card study-card--choice">' +
-        '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
-        '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
+        studyWordHTML(word) +
         '<p class="study-hint" role="status">' + prompt + '</p>' +
         '<div class="choices">' + options + '</div>' +
       '</div>' +
-      (feedback
-        ? '<button type="button" class="btn btn-primary" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button>'
-        : '<button type="button" class="btn" data-study-reveal>看答案</button>');
+      '<div class="study-controls">' + (feedback
+        ? '<button type="button" class="btn" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button>'
+        : '<button type="button" class="btn" data-study-reveal>看答案</button>') + '</div>';
     if (feedback) host.querySelector('[data-study-continue]').focus({ preventScroll: true });
     if (!feedback && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
     return;
@@ -762,11 +773,11 @@ function paintLearnCard(host, item) {
     const showRu = stage === 1;
     host.innerHTML = head +
       '<div class="study-card">' +
-        (showRu ? '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div><div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
+        (showRu ? studyWordHTML(word) : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
         '<p class="study-hint">' + (showRu ? '想一想，这个词的中文意思是什么？' : '想一想，用俄语怎么说？') + '</p>' +
       '</div>' +
-      '<div class="binary-actions">' +
-        '<button type="button" class="btn btn-primary" data-study-known>认识<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
+      '<div class="study-controls">' +
+        '<button type="button" class="btn" data-study-known>认识<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
         '<button type="button" class="btn" data-study-unknown>不认识<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' +
       '</div>';
     if (showRu && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
@@ -778,8 +789,8 @@ function paintLearnCard(host, item) {
       '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>' +
       '<p class="study-hint">看中文，写出俄语单词。</p>' +
       '<input class="input input--ru" id="study-spell" lang="ru" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入俄语单词" />' +
-      '<div class="study-actions"><button type="button" class="btn btn-primary" data-spell-submit>提交<kbd class="key-hint">Enter</kbd></button></div>' +
-    '</div>';
+    '</div>' +
+    '<div class="study-controls"><button type="button" class="btn" data-spell-submit>提交<kbd class="key-hint">Enter</kbd></button></div>';
   const input = host.querySelector('#study-spell');
   if (input) setTimeout(() => input.focus(), 30);
 }
@@ -787,20 +798,20 @@ function paintLearnCard(host, item) {
 function paintReviewCard(host, item) {
   const word = store.word(item.id);
   const unit = store.unitOf(item.id);
+  const { known, fuzzy, forgot } = store.settings.reviewKeys;
+  const keys = [forgot, fuzzy, known];
   const buttons = REVIEW_GRADES.map((grade) =>
-    '<button type="button" class="grade grade--' + (grade.g === 2 ? 'good' : grade.g === 1 ? 'hard' : 'again') + '" data-review-grade="' + grade.g + '">' +
-      '<span class="grade-label">' + grade.label + '<kbd class="key-hint">' + (grade.g === 2 ? store.settings.reviewKeys.known : grade.g === 1 ? store.settings.reviewKeys.fuzzy : store.settings.reviewKeys.forgot).toUpperCase() + '</kbd></span>' +
-      '<span class="grade-iv">' + ui.esc(grade.hint) + '</span>' +
+    '<button type="button" class="btn" data-review-grade="' + grade.g + '" title="' + ui.esc(grade.hint) + '">' +
+      grade.label + '<kbd class="key-hint">' + keys[grade.g].toUpperCase() + '</kbd>' +
     '</button>'
   ).join('');
   host.innerHTML =
     studyHeadHTML('复习', unit) +
     '<div class="study-card">' +
-      '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
-      '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
+      studyWordHTML(word) +
       '<p class="study-hint">还记得这个词的意思吗？</p>' +
     '</div>' +
-    '<div class="grades grades--review">' + buttons + '</div>';
+    '<div class="study-controls">' + buttons + '</div>';
 }
 
 function chooseMeaning(index) {
@@ -900,8 +911,7 @@ function studyDetailHTML(word, detail) {
     ? '<div class="study-example study-example--center"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>'
     : '';
   return '<div class="study-card study-card--detail">' +
-    '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
-    '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
+    studyWordHTML(word) +
     (syl.includes('·') ? '<p class="detail-syllables detail-syllables--center" lang="ru">音节：' + ui.esc(syl) + '</p>' : '') +
     '<p class="detail-zh detail-zh--center">' + ui.esc(word.zh) + '</p>' +
     '<div class="detail-tags detail-tags--center"><span class="tag">' + ui.esc(posMeta(word)) + '</span>' + mark + '</div>' +
@@ -917,13 +927,11 @@ function paintStudyDetail(host) {
   const kind = detail.kind === 'review' || detail.item.fromReview ? '复习' : '新词';
   const unit = store.unitOf(detail.item.id);
   const hasFix = detail.kind === 'review' && detail.reviewGrade === 2;
-  host.innerHTML = studyHeadHTML(kind, unit) +
-    '<div class="study-detail">' +
-      studyDetailHTML(word, detail) +
-      '<div class="detail-actions">' +
-        '<button type="button" class="btn btn-primary" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
-        (hasFix ? '<button type="button" class="btn" data-review-fix>记错了<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' : '') +
-      '</div>' +
+  const stages = detail.kind === 'learn' ? stageProgressHTML(detail.item.stage, study.stageCount) : '';
+  host.innerHTML = studyHeadHTML(kind, unit) + stages + studyDetailHTML(word, detail) +
+    '<div class="study-controls">' +
+      '<button type="button" class="btn" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
+      (hasFix ? '<button type="button" class="btn" data-review-fix>记错了<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' : '') +
     '</div>';
   host.querySelector('[data-study-next]').focus({ preventScroll: true });
 }
@@ -1164,7 +1172,7 @@ function paintTestQuestion() {
       '<p class="prompt-ask">听发音，选出正确的中文释义</p>' +
       (isSpeechAvailable() ? '' : '<p class="small muted">当前设备不支持语音朗读，可退出后换「俄→中」模式。</p>');
   } else {
-    promptHTML = '<div class="prompt-word" lang="ru">' + ui.stressHTML(question.word.stress || question.word.ru) + '</div>' +
+    promptHTML = russianWordHTML(question.word, 'prompt-word') +
       '<div class="prompt-actions">' + speakBtnHTML(question.word.ru) + '<span class="small muted">朗读</span></div>' +
       '<p class="prompt-ask">选出正确的中文释义</p>';
   }
@@ -1181,7 +1189,7 @@ function paintTestQuestion() {
         else if (isPicked) className += ' option--wrong';
       }
       const label = question.field === 'ru'
-        ? '<span class="option-ru" lang="ru">' + ui.stressHTML(optionWord.stress || optionWord.ru) + '</span>'
+        ? russianWordHTML(optionWord, 'option-ru')
         : '<span class="option-zh">' + ui.esc(optionWord.zh) + '</span>';
       return '<button type="button" class="' + className + '" data-option="' + index + '"' + (feedback ? ' disabled' : '') + '>' +
         '<span class="option-key">' + (index + 1) + '</span>' +
@@ -1196,7 +1204,7 @@ function paintTestQuestion() {
     feedbackHTML = '<div class="feedback ' + (last.correct ? 'feedback--ok' : 'feedback--bad') + '">' +
       '<div class="feedback-line">' +
         '<strong>' + (last.correct ? '回答正确' : '回答错误') + '</strong>' +
-        '<span class="feedback-answer" lang="ru">' + ui.stressHTML(question.word.stress || question.word.ru) + '</span>' +
+        russianWordHTML(question.word, 'feedback-answer') +
         '<span class="feedback-zh">' + ui.esc(question.word.zh) + '</span>' +
       '</div>' +
       '<div class="feedback-actions">' + speakBtnHTML(question.word.ru) +
