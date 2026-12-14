@@ -11,7 +11,7 @@ import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.7';
+const APP_VERSION = '1.5.8';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -516,6 +516,10 @@ function paintHome(root) {
       ).join('')
     : '<li class="small muted">词库还没有内容。</li>';
 
+  const roundLabel = [
+    session.reviewCount && '复习 ' + session.reviewCount,
+    session.newCount && '新词 ' + session.newCount,
+  ].filter(Boolean).join(' · ');
   const actionsHTML = allDone
     ? '<div class="hero-actions">' +
         '<a class="btn btn-primary btn-lg" href="#/test">去测试</a>' +
@@ -525,7 +529,7 @@ function paintHome(root) {
         '</div>' +
       '</div>'
     : '<div class="hero-actions">' +
-        '<a class="btn btn-primary btn-lg" href="#/study?mode=daily">开始学习</a>' +
+        '<a class="btn btn-primary btn-lg" href="#/study?mode=daily">开始学习<span class="round-count">' + roundLabel + '</span></a>' +
         '<div class="hero-sub-actions">' +
           '<a class="btn" href="#/study?mode=review">只复习</a>' +
           '<a class="btn" href="#/study?mode=new">只学新词</a>' +
@@ -540,15 +544,15 @@ function paintHome(root) {
     '<section class="stack">' +
       '<div class="hero">' +
         '<p class="hero-date">' + ui.esc(ui.fmtDateCN(now)) + '</p>' +
-        '<h2 class="hero-greet">' + greetingText() + '，今天也学几个词</h2>' +
-        '<p class="hero-streak">连续学习 <b>' + summary.streak + '</b> 天 · 今日已学 <b>' + totalDone + '</b> / ' + Math.max(totalTarget, 1) + '</p>' +
+        '<h2 class="hero-greet">' + greetingText() + (allDone ? '，今天辛苦了' : '，今天也学几个词') + '</h2>' +
+        '<p class="hero-streak">连续学习 <b>' + summary.streak + '</b> 天 · 今日已学 <b>' + totalDone + '</b>' + (totalTarget ? ' / ' + totalTarget : ' 个') + '</p>' +
         '<div class="hero-bars">' +
           '<div class="hero-bar">' +
-            '<div class="hero-bar-head"><span>今日新词</span><b>' + today.new + ' / ' + newTarget + '</b></div>' +
+            '<div class="hero-bar-head"><span>今日新词</span><b>' + (newTarget ? today.new + ' / ' + newTarget : '暂无安排') + '</b></div>' +
             '<div class="bar"><i style="width:' + ui.pct(today.new, newTarget) + '%"></i></div>' +
           '</div>' +
           '<div class="hero-bar">' +
-            '<div class="hero-bar-head"><span>今日复习</span><b>' + today.review + ' / ' + reviewTarget + '</b></div>' +
+            '<div class="hero-bar-head"><span>今日复习</span><b>' + (reviewTarget ? today.review + ' / ' + reviewTarget : '暂无安排') + '</b></div>' +
             '<div class="bar"><i style="width:' + ui.pct(today.review, reviewTarget) + '%"></i></div>' +
           '</div>' +
         '</div>' +
@@ -556,11 +560,11 @@ function paintHome(root) {
       '</div>' +
       doneNotice +
       '<div class="card">' +
-        '<h3 class="card-title">今日任务</h3>' +
+        '<h3 class="card-title">词库概览</h3>' +
         '<ul class="task-list">' +
-          '<li class="task-item"><span class="dot"></span><span class="task-label">到期需要复习</span><span class="task-value">' + dueNow + ' 个</span></li>' +
-          '<li class="task-item"><span class="dot"></span><span class="task-label">可以学的新词</span><span class="task-value">' + newAvail + ' 个</span></li>' +
-          '<li class="task-item"><span class="dot"></span><span class="task-label">已掌握</span><span class="task-value">' + summary.mastered + ' 个</span></li>' +
+          '<li class="task-item"><span class="task-label">待复习</span><b>' + dueNow + '</b></li>' +
+          '<li class="task-item"><span class="task-label">剩余新词</span><b>' + newAvail + '</b></li>' +
+          '<li class="task-item"><span class="task-label">已掌握</span><b>' + summary.mastered + '</b></li>' +
         '</ul>' +
       '</div>' +
       '<div class="card">' +
@@ -580,7 +584,8 @@ function viewStudy(root, params) {
     if (!study) return;
     if (event.target.closest('[data-study-again]')) {
       study = createStudySession(mode, host);
-      paintStudy(host);
+      if (study.items.length) paintStudy(host);
+      else paintStudyEmpty(host, mode);
       return;
     }
     if (event.target.closest('[data-speak]')) return;
@@ -674,7 +679,6 @@ function createStudySession(mode, host) {
     feedback: null,
     answered: 0,
     correct: 0,
-    requeued: 0,
     initialNew: raw.newCount,
     initialReview: raw.reviewCount,
   };
@@ -695,18 +699,18 @@ function paintStudy(host) {
 }
 
 function studyHeadHTML(kind, unit) {
-  const position = Math.min(study.doneWords + 1, study.totalWords);
+  const completed = study.doneWords + (study.detail && !study.detail.requeue ? 1 : 0);
   const tagClass = kind === '复习' ? 'tag--review' : 'tag--learning';
   return '<div class="study-head">' +
-    '<span class="study-count">' + position + ' / ' + study.totalWords + '</span>' +
+    '<span class="study-count">已完成 ' + completed + ' / ' + study.totalWords + '</span>' +
     '<span class="study-unit">' + ui.esc(unit ? unit.title : '') + '</span>' +
     '<span class="tag study-kind ' + tagClass + '">' + kind + '</span>' +
   '</div>' +
-  '<div class="bar study-bar"><i style="width:' + ui.pct(study.doneWords, study.totalWords) + '%"></i></div>';
+  '<div class="bar study-bar"><i style="width:' + ui.pct(completed, study.totalWords) + '%"></i></div>';
 }
 
 function stageProgressHTML(stage, stageCount) {
-  const labels = ['选义', '看词', '看中', '拼写'].slice(0, stageCount);
+  const labels = ['选词义', '想中文', '想俄语', '拼写'].slice(0, stageCount);
   return '<div class="stage-progress" role="progressbar" aria-valuemin="1" aria-valuemax="' + stageCount + '" aria-valuenow="' + (stage + 1) + '" aria-label="学习阶段">' +
     labels.map(function (label, index) {
       const state = index < stage ? ' is-done' : index === stage ? ' is-active' : '';
@@ -731,19 +735,24 @@ function paintLearnCard(host, item) {
         if (index === feedback.correctIndex) cls += ' choice--correct';
         else if (index === feedback.selectedIndex) cls += ' choice--wrong';
       }
-      return '<button type="button" class="' + cls + '" data-choice="' + index + '">' +
+      const marker = feedback && (index === feedback.correctIndex || index === feedback.selectedIndex)
+        ? (index === feedback.correctIndex ? '✓' : '✕') : '';
+      return '<button type="button" class="' + cls + '" data-choice="' + index + '"' + (feedback ? ' disabled' : '') + '>' +
         '<span class="choice-zh">' + ui.esc(option.zh) + '</span>' +
-        '<kbd class="key-hint">' + (index + 1) + '</kbd>' +
+        (feedback ? '<span class="choice-mark">' + marker + '</span>' : '<kbd class="key-hint">' + (index + 1) + '</kbd>') +
       '</button>';
     }).join('');
+    const prompt = feedback ? (feedback.ok ? '选对了' : '正确释义是「' + ui.esc(word.zh) + '」') : '选出这个词的中文释义';
     host.innerHTML = head +
       '<div class="study-card study-card--choice">' +
         '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
         '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
-        '<p class="study-hint">选出这个词的中文释义。</p>' +
+        '<p class="study-hint" role="status">' + prompt + '</p>' +
         '<div class="choices">' + options + '</div>' +
       '</div>' +
-      (feedback ? '<div class="study-feedback">' + (feedback.ok ? '选对了。' : '选错了，正确释义是「' + ui.esc(word.zh) + '」。') + '<button type="button" class="btn btn-primary" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button></div>' : '<div class="study-actions"><button type="button" class="btn" data-study-reveal>看答案</button></div>');
+      (feedback
+        ? '<button type="button" class="btn btn-primary" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button>'
+        : '<button type="button" class="btn" data-study-reveal>看答案</button>');
     if (feedback) host.querySelector('[data-study-continue]').focus({ preventScroll: true });
     if (!feedback && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
     return;
@@ -754,13 +763,12 @@ function paintLearnCard(host, item) {
     host.innerHTML = head +
       '<div class="study-card">' +
         (showRu ? '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div><div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
-        '<p class="study-hint">' + (showRu ? '看俄语，想中文；想起来选「认识」，想不起来选「不认识」。' : '看中文，想俄语；想起俄语选「认识」，想不起来选「不认识」。') + '</p>' +
+        '<p class="study-hint">' + (showRu ? '想一想，这个词的中文意思是什么？' : '想一想，用俄语怎么说？') + '</p>' +
       '</div>' +
       '<div class="binary-actions">' +
         '<button type="button" class="btn btn-primary" data-study-known>认识<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
         '<button type="button" class="btn" data-study-unknown>不认识<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' +
-      '</div>' +
-      '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.forgot + ' 不认识').toUpperCase() + '</p>';
+      '</div>';
     if (showRu && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
     return;
   }
@@ -771,8 +779,7 @@ function paintLearnCard(host, item) {
       '<p class="study-hint">看中文，写出俄语单词。</p>' +
       '<input class="input input--ru" id="study-spell" lang="ru" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入俄语单词" />' +
       '<div class="study-actions"><button type="button" class="btn btn-primary" data-spell-submit>提交<kbd class="key-hint">Enter</kbd></button></div>' +
-    '</div>' +
-    '<p class="study-foot small muted">回车提交；想不起来也没关系，答错会从头再来。</p>';
+    '</div>';
   const input = host.querySelector('#study-spell');
   if (input) setTimeout(() => input.focus(), 30);
 }
@@ -782,7 +789,8 @@ function paintReviewCard(host, item) {
   const unit = store.unitOf(item.id);
   const buttons = REVIEW_GRADES.map((grade) =>
     '<button type="button" class="grade grade--' + (grade.g === 2 ? 'good' : grade.g === 1 ? 'hard' : 'again') + '" data-review-grade="' + grade.g + '">' +
-      '<span class="grade-label">' + grade.label + '</span><span class="grade-iv">' + ui.esc(grade.hint) + '</span><kbd>' + (grade.g === 2 ? store.settings.reviewKeys.known : grade.g === 1 ? store.settings.reviewKeys.fuzzy : store.settings.reviewKeys.forgot).toUpperCase() + '</kbd>' +
+      '<span class="grade-label">' + grade.label + '<kbd class="key-hint">' + (grade.g === 2 ? store.settings.reviewKeys.known : grade.g === 1 ? store.settings.reviewKeys.fuzzy : store.settings.reviewKeys.forgot).toUpperCase() + '</kbd></span>' +
+      '<span class="grade-iv">' + ui.esc(grade.hint) + '</span>' +
     '</button>'
   ).join('');
   host.innerHTML =
@@ -790,15 +798,14 @@ function paintReviewCard(host, item) {
     '<div class="study-card">' +
       '<div class="study-word-wrap"><span class="study-word" lang="ru">' + ui.stressHTML(word.stress || word.ru) + '</span></div>' +
       '<div class="study-actions">' + speakBtnHTML(word.ru) + '</div>' +
-      '<p class="study-hint">瞬间想起词义选「认识」；思考后想起选「模糊」；想不起来选「忘记了」。</p>' +
+      '<p class="study-hint">还记得这个词的意思吗？</p>' +
     '</div>' +
-    '<div class="grades grades--review">' + buttons + '</div>' +
-    '<p class="study-foot small muted">' + (store.settings.reviewKeys.known + ' 认识 · ' + store.settings.reviewKeys.fuzzy + ' 模糊 · ' + store.settings.reviewKeys.forgot + ' 忘记了').toUpperCase() + '</p>';
+    '<div class="grades grades--review">' + buttons + '</div>';
 }
 
 function chooseMeaning(index) {
   const item = currentStudyItem();
-  if (!item || !item.choices || study.feedback) return;
+  if (!item || !item.choices || !item.choices.options[index] || study.feedback) return;
   const correct = item.choices.correctIndex;
   study.feedback = { selectedIndex: index, correctIndex: correct, ok: index === correct };
   paintStudy(study.host);
@@ -874,7 +881,6 @@ function finishStudyDetail() {
   const detail = study.detail;
   if (detail.requeue) {
     study.items.push(detail.requeue);
-    study.requeued += 1;
   } else {
     study.doneWords += 1;
   }
@@ -888,8 +894,9 @@ function studyDetailHTML(word, detail) {
   const mark = detail.kind === 'review'
     ? (detail.reviewGrade === 2 ? '<span class="detail-mark detail-mark--ok">✓ 认识</span>' : detail.reviewGrade === 1 ? '<span class="detail-mark detail-mark--warn">△ 模糊</span>' : '<span class="detail-mark detail-mark--bad">✕ 忘记了</span>')
     : (detail.ok ? '<span class="detail-mark detail-mark--ok">✓ 通过</span>' : '<span class="detail-mark detail-mark--bad">✕ 需要重来</span>');
-  const syl = syllabifyRu(word.stress || word.ru);
-  const example = store.settings.showExample && word.example && word.example.ru
+  const rich = store.settings.learnMode === 'rich';
+  const syl = rich ? syllabifyRu(word.stress || word.ru) : '';
+  const example = rich && store.settings.showExample && word.example && word.example.ru
     ? '<div class="study-example study-example--center"><span lang="ru">' + ui.esc(word.example.ru) + '</span><span class="study-example-zh">' + ui.esc(word.example.zh) + '</span></div>'
     : '';
   return '<div class="study-card study-card--detail">' +
@@ -899,7 +906,7 @@ function studyDetailHTML(word, detail) {
     '<p class="detail-zh detail-zh--center">' + ui.esc(word.zh) + '</p>' +
     '<div class="detail-tags detail-tags--center"><span class="tag">' + ui.esc(posMeta(word)) + '</span>' + mark + '</div>' +
     example +
-    '<p class="study-hint study-hint--detail">' + (card.phase === 'review' ? '已进入复习队列。' : '这个词会排到队尾再练一次。') + '</p>' +
+    '<p class="study-hint study-hint--detail">' + (card.phase === 'review' ? '下次复习 · ' + formatDue(card.due) : '本组稍后再练') + '</p>' +
   '</div>';
 }
 
@@ -913,7 +920,7 @@ function paintStudyDetail(host) {
   host.innerHTML = studyHeadHTML(kind, unit) +
     '<div class="study-detail">' +
       studyDetailHTML(word, detail) +
-      '<div class="detail-actions' + (hasFix ? ' detail-actions--two' : '') + '">' +
+      '<div class="detail-actions">' +
         '<button type="button" class="btn btn-primary" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
         (hasFix ? '<button type="button" class="btn" data-review-fix>记错了<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' : '') +
       '</div>' +
@@ -926,19 +933,19 @@ function paintStudyDone(host) {
   if (!session) return;
   const attempts = session.answered;
   const accuracy = attempts > 0 ? Math.round((session.correct / attempts) * 100) : 0;
+  const hasNextRound = store.buildSession(session.mode).items.length > 0;
   host.innerHTML =
     '<div class="card study-done">' +
-      '<p class="done-eyebrow">本轮完成</p>' +
-      '<h2 class="done-title">' + attempts + ' 次作答 · 正确率 ' + accuracy + '%</h2>' +
+      '<h2 class="done-title">本轮完成 ' + session.doneWords + ' 个词</h2>' +
       '<div class="done-grid">' +
         '<div class="tile"><span class="tile-value">' + session.initialNew + '</span><span class="tile-label">新词</span></div>' +
         '<div class="tile"><span class="tile-value">' + session.initialReview + '</span><span class="tile-label">复习</span></div>' +
-        '<div class="tile"><span class="tile-value">' + session.requeued + '</span><span class="tile-label">加练</span></div>' +
+        '<div class="tile"><span class="tile-value">' + attempts + '</span><span class="tile-label">作答次数</span></div>' +
         '<div class="tile"><span class="tile-value">' + accuracy + '%</span><span class="tile-label">正确率</span></div>' +
       '</div>' +
       '<div class="done-actions">' +
-        '<button type="button" class="btn btn-primary" data-study-again>再来一轮</button>' +
-        '<a class="btn" href="#/home">回首页</a>' +
+        (hasNextRound ? '<button type="button" class="btn btn-primary" data-study-again>再来一轮</button>' : '') +
+        '<a class="btn' + (hasNextRound ? '' : ' btn-primary') + '" href="#/home">回首页</a>' +
         '<a class="btn" href="#/test">去测试</a>' +
       '</div>' +
     '</div>';
@@ -952,10 +959,10 @@ function paintStudyEmpty(host, mode) {
   let text = '到期复习和今天的新词都完成了。去测试巩固记忆，或者休息一下。';
   if (mode === 'new') {
     title = '暂时没有新词可学';
-    text = newAvail > 0 ? '今天的新词额度已经用完，可以在设置里调整每组学习量。' : '词库里的新词都学过了，去复习或测试吧。';
+    text = newAvail > 0 ? '今天的新词额度已经用完，可以在设置里调整每日新词上限。' : '词库里的新词都学过了，去复习或测试吧。';
   } else if (mode === 'review') {
-    title = '没有到期需要复习的词';
-    text = due > 0 ? '今天的复习额度已经用完，可以在设置里调整每组复习量。' : '所有卡片都还没到复习时间，去学点新词吧。';
+    title = due > 0 ? '已达到每日复习上限' : '没有到期需要复习的词';
+    text = due > 0 ? '可以在设置里调整每日复习上限。' : '所有卡片都还没到复习时间，去学点新词吧。';
   }
   const switchHTML = mode === 'new'
     ? '<a class="btn btn-ghost" href="#/study?mode=review">去复习</a>'
@@ -1742,7 +1749,7 @@ function viewSettings(root) {
   root.innerHTML =
     '<section class="settings stack">' +
       '<div class="card">' +
-        '<h3 class="card-title">学习</h3>' +
+        '<h3 class="card-title">学习计划</h3>' +
         '<div class="setting-row">' +
           '<label for="set-new">每日新词上限</label>' +
           '<input class="input input--num" id="set-new" type="number" inputmode="numeric" min="0" max="200" step="1" value="' + settings.newPerDay + '" />' +
@@ -1752,17 +1759,21 @@ function viewSettings(root) {
           '<input class="input input--num" id="set-review" type="number" inputmode="numeric" min="0" max="1000" step="1" value="' + settings.reviewPerDay + '" />' +
         '</div>' +
         '<div class="setting-row">' +
-          '<span>显示转写</span>' +
-          '<label class="switch"><input type="checkbox" id="set-translit"' + (settings.showTranslit ? ' checked' : '') + ' aria-label="显示转写" /><span class="switch-track"></span></label>' +
+          '<label for="set-session-new">每组新学数量</label>' +
+          '<select class="select" id="set-session-new">' +
+            [5, 10, 15, 20].map((n) => '<option value="' + n + '"' + (Number(settings.sessionNewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
+          '</select>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<span>显示例句</span>' +
-          '<label class="switch"><input type="checkbox" id="set-example"' + (settings.showExample ? ' checked' : '') + ' aria-label="显示例句" /><span class="switch-track"></span></label>' +
+          '<label for="set-session-review">每组复习数量</label>' +
+          '<select class="select" id="set-session-review">' +
+            [10, 15, 20, 40].map((n) => '<option value="' + n + '"' + (Number(settings.sessionReviewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
+          '</select>' +
         '</div>' +
-        '<div class="setting-row">' +
-          '<span>自动发音</span>' +
-          '<label class="switch"><input type="checkbox" id="set-audio"' + (settings.autoAudio ? ' checked' : '') + ' aria-label="自动发音" /><span class="switch-track"></span></label>' +
-        '</div>' +
+        '<p class="card-note">每组数量决定一次练几个词。当天剩余额度不足时，按剩余额度安排。</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<h3 class="card-title">显示与发音</h3>' +
         '<div class="setting-row setting-row--stack">' +
           '<span>主题</span>' +
           '<div class="segmented" role="group" aria-label="主题">' +
@@ -1779,11 +1790,6 @@ function viewSettings(root) {
             '<button type="button" class="segment' + (settings.ruFont === 'both' ? ' is-active' : '') + '" data-rufont-opt="both" aria-pressed="' + (settings.ruFont === 'both') + '">对照</button>' +
           '</div>' +
         '</div>' +
-        '<p class="card-note">每日上限按「今天已经学过多少」计算，修改后立即生效；手写体用于练习阅读俄语连笔字，对照会同时显示印刷体与手写体。</p>' +
-      '</div>' +
-
-      '<div class="card">' +
-        '<h3 class="card-title">学习流程</h3>' +
         '<div class="setting-row setting-row--stack">' +
           '<span>学习模式</span>' +
           '<div class="segmented" role="group" aria-label="学习模式">' +
@@ -1792,48 +1798,56 @@ function viewSettings(root) {
           '</div>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<label for="set-session-new">每组新学数量</label>' +
-          '<select class="select" id="set-session-new">' +
-            [5, 10, 15, 20].map((n) => '<option value="' + n + '"' + (Number(settings.sessionNewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
-          '</select>' +
+          '<span>显示转写</span>' +
+          '<label class="switch"><input type="checkbox" id="set-translit"' + (settings.showTranslit ? ' checked' : '') + ' aria-label="显示转写" /><span class="switch-track"></span></label>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<label for="set-session-review">每组复习数量</label>' +
-          '<select class="select" id="set-session-review">' +
-            [10, 15, 20, 40].map((n) => '<option value="' + n + '"' + (Number(settings.sessionReviewCount) === n ? ' selected' : '') + '>' + n + ' 个</option>').join('') +
-          '</select>' +
+          '<span>显示例句</span>' +
+          '<label class="switch"><input type="checkbox" id="set-example"' + (settings.showExample ? ' checked' : '') + ' aria-label="显示例句" /><span class="switch-track"></span></label>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<span>学习后整组拼写</span>' +
-          '<label class="switch"><input type="checkbox" id="set-spell-learn"' + (settings.spellLearn ? ' checked' : '') + ' aria-label="学习后整组拼写" /><span class="switch-track"></span></label>' +
+          '<span>自动发音</span>' +
+          '<label class="switch"><input type="checkbox" id="set-audio"' + (settings.autoAudio ? ' checked' : '') + ' aria-label="自动发音" /><span class="switch-track"></span></label>' +
         '</div>' +
-        '<div class="setting-row">' +
-          '<span>复习后整组拼写</span>' +
-          '<label class="switch"><input type="checkbox" id="set-spell-review"' + (settings.spellReview ? ' checked' : '') + ' aria-label="复习后整组拼写" /><span class="switch-track"></span></label>' +
-        '</div>' +
+        '<p class="card-note">简洁模式会隐藏答题详情中的音节和例句。</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<h3 class="card-title">拼写练习</h3>' +
         '<div class="setting-row">' +
           '<span>此设备启用拼写</span>' +
           '<label class="switch"><input type="checkbox" id="set-spell-device"' + (deviceSpellEnabled() ? ' checked' : '') + ' aria-label="此设备启用拼写" /><span class="switch-track"></span></label>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<label for="set-key-known">复习键 · 认识</label>' +
+          '<span>学习时加入拼写</span>' +
+          '<label class="switch"><input type="checkbox" id="set-spell-learn"' + (settings.spellLearn ? ' checked' : '') + ' aria-label="学习时加入拼写" /><span class="switch-track"></span></label>' +
+        '</div>' +
+        '<div class="setting-row">' +
+          '<span>复习后整组拼写 <small class="muted">开发中</small></span>' +
+          '<label class="switch"><input type="checkbox" id="set-spell-review"' + (settings.spellReview ? ' checked' : '') + ' aria-label="复习后整组拼写" /><span class="switch-track"></span></label>' +
+        '</div>' +
+        '<p class="card-note">本机开启拼写后，学习时可练习看中文写俄语。设备开关只保存在本机。</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<h3 class="card-title">复习快捷键</h3>' +
+        '<div class="setting-row">' +
+          '<label for="set-key-known">认识</label>' +
           '<select class="select" id="set-key-known">' +
             ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.known === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
           '</select>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<label for="set-key-fuzzy">复习键 · 模糊</label>' +
+          '<label for="set-key-fuzzy">模糊</label>' +
           '<select class="select" id="set-key-fuzzy">' +
             ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.fuzzy === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
           '</select>' +
         '</div>' +
         '<div class="setting-row">' +
-          '<label for="set-key-forgot">复习键 · 忘记了</label>' +
+          '<label for="set-key-forgot">忘记了</label>' +
           '<select class="select" id="set-key-forgot">' +
             ['a', 'd', 'f', 'j', 'k', 'l', 's', 'w'].map((k) => '<option value="' + k + '"' + (settings.reviewKeys.forgot === k ? ' selected' : '') + '>' + k.toUpperCase() + '</option>').join('') +
           '</select>' +
         '</div>' +
-        '<p class="card-note">每组数量对下一次进入学习/复习生效；电脑端默认跳过拼写，可在这里打开。账号同步只同步上面的学习模式、组量、拼写开关，设备拼写只存本机。</p>' +
+        '<p class="card-note">在复习详情中，按「认识」或回车进入下一词，按「忘记了」可改判刚才的「认识」。</p>' +
       '</div>' +
       '<div class="card">' +
         '<h3 class="card-title">账号同步</h3>' +
