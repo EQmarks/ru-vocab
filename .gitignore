@@ -11,3 +11,4 @@ glyph/current-base.png
 glyph/_input.svg
 __pycache__/
 *.pyc
+/docs/HANDOVER.md
