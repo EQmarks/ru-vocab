@@ -1326,10 +1326,6 @@ svg {
   flex: 0 0 auto;
 }
 
-.study-bar {
-  margin-top: calc(var(--sp-1) * -1);
-}
-
 .study-card {
   display: flex;
   flex-direction: column;
@@ -2750,56 +2746,29 @@ html[data-ru-font="both"] .word-ru {
 
 }
 
-/* 四阶段进度 + 详情页与复习卡统一 */
-
-.stage-progress {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-  margin: 0 0 var(--sp-1);
+/* 小圆点只标记当前单词的阶段 */
+.stage-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: var(--sp-1);
 }
 
-.stage-step {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+.stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
 }
 
-.stage-step i {
-  display: block;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--muted-soft);
-  transition: background 0.15s ease;
-}
-
-.stage-step span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.2;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stage-step.is-done i {
-  background: var(--heat-2);
-}
-
-.stage-step.is-active i {
+.stage-dot.is-done {
   background: var(--accent);
+  opacity: 0.55;
 }
 
-.stage-step.is-done span {
-  color: var(--ink);
-}
-
-.stage-step.is-active span {
-  color: var(--accent);
-  font-weight: 700;
+.stage-dot.is-active {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .study-card--detail .detail-zh {
@@ -2841,7 +2810,6 @@ html[data-ru-font="both"] .word-ru {
     padding: var(--sp-4) var(--sp-3);
   }
 
-  .study .stage-progress,
   .choices {
     margin: 0;
   }

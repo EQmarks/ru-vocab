@@ -33,3 +33,9 @@ test('候选不足时回退，不崩溃', () => {
   assert.equal(r.options.length, 2);
   assert.equal(r.correctIndex >= 0, true);
 });
+
+test('同义词和重复释义不会生成相同选项', () => {
+  const pool = words.map((word, i) => ({ ...word, zh: i < 2 ? '房子' : ' 窗户 ' }));
+  const result = buildChoices(pool[0], pool);
+  assert.deepEqual(result.options.map((word) => word.zh.trim()).sort(), ['房子', '窗户']);
+});

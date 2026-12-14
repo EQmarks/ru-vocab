@@ -447,7 +447,7 @@ export function createStore(options) {
     if (!word) throw new Error('未知单词: ' + id);
     const old = state.cards[id] || null;
     const o = options || {};
-    const stageCount = o.stageCount === 3 ? 3 : state.settings.spellLearn ? 4 : 3;
+    const stageCount = o.stageCount === 3 ? 3 : 4;
     const next = advanceLearning(old, !!ok, t, {
       stageCount,
       required: stageCount,

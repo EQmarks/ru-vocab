@@ -45,12 +45,23 @@ test('答错清零并从阶段 1 重来，学习完成后首复 1 天', () => {
   assert.equal(c.ease, 2.3);
 });
 
-test('拼写关闭时 3 阶段完成', () => {
+test('兼容旧调用显式指定的三阶段学习', () => {
   let c = newCard(T0);
   for (let i = 0; i < 3; i++) c = advanceLearning(c, true, T0 + i, { stageCount: 3 });
   assert.equal(c.phase, 'review');
   assert.equal(c.stage, 3);
   assert.equal(c.interval, 2);
+});
+
+test('关闭拼写仍需完成第四段回想俄语', async () => {
+  const store = createStore({ storage: memStorage(), now: () => T0 });
+  await store.init({ words: WORDS, fetchImpl: null });
+  store.setSettings({ spellLearn: false });
+  for (let i = 0; i < 3; i++) store.learnCard('u01-001', true, T0 + i);
+  assert.equal(store.cardOf('u01-001').phase, 'learning');
+  assert.equal(store.todayStat(T0).new, 0);
+  assert.equal(store.learnCard('u01-001', true, T0 + 3).phase, 'review');
+  assert.equal(store.todayStat(T0).new, 1);
 });
 
 test('复习认识延长间隔，模糊/忘记回学习', () => {

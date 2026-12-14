@@ -50,10 +50,15 @@ export function buildChoices(word, words, options) {
 
   const picked = [];
   const seen = new Set([word.id]);
+  const meanings = new Set([word.zh.trim()]);
   const take = (list) => {
-    for (const candidate of list) {
+    if (picked.length >= count - 1) return;
+    for (const candidate of shuffle(list)) {
       if (picked.length >= count - 1) return;
       if (!candidate || seen.has(candidate.id) || !candidate.zh) continue;
+      const meaning = candidate.zh.trim();
+      if (!meaning || meanings.has(meaning)) continue;
+      meanings.add(meaning);
       seen.add(candidate.id);
       picked.push(candidate);
     }
@@ -65,8 +70,7 @@ export function buildChoices(word, words, options) {
   take(sameUnit);
   take(others);
 
-  const pool = shuffle(picked).slice(0, count - 1);
-  const optionList = shuffle([word].concat(pool));
+  const optionList = shuffle([word, ...picked]);
   return { options: optionList, correctIndex: optionList.findIndex((w) => w.id === word.id) };
 }
 

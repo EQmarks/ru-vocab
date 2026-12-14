@@ -4,14 +4,14 @@
 import { store } from './store.js';
 import { sync } from './cloud.js';
 import { mountCloudPanel } from './cloud-ui.js';
-import { REVIEW_GRADES, checkAnswer } from './srs.js';
+import { REVIEW_GRADES, STAGE_COUNT, checkAnswer } from './srs.js';
 import { buildChoices } from './distractors.js';
 import { speak, isSpeechAvailable, prepareSpeech, stopSpeaking } from './audio.js';
 import * as ui from './ui.js';
 
 /* ==================== 常量 ==================== */
 
-const APP_VERSION = '1.5.9';
+const APP_VERSION = '1.6.0';
 
 const STATUS_LABEL = { new: '新词', learning: '学习中', review: '复习中', mastered: '已掌握' };
 const GENDER_LABEL = { 'м': '阳性', 'ж': '阴性', 'с': '中性', 'мн': '复数' };
@@ -591,6 +591,11 @@ function viewStudy(root, params) {
     if (event.target.closest('[data-speak]')) return;
     if (event.target.closest('[data-study-next]')) { finishStudyDetail(); return; }
     if (event.target.closest('[data-review-fix]')) { fixReview(); return; }
+    if (event.target.closest('[data-show-word]')) {
+      currentStudyItem().showWord = true;
+      paintStudy(host);
+      return;
+    }
     if (event.target.closest('[data-study-reveal]')) { finishLearnAnswer(false); return; }
     if (event.target.closest('[data-study-continue]')) { finishLearnAnswer(study.feedback && study.feedback.ok); return; }
     if (event.target.closest('[data-study-known]')) { finishLearnAnswer(true); return; }
@@ -626,12 +631,12 @@ function viewStudy(root, params) {
     }
     if (item.kind === 'learn') {
       const stage = item.stage || 0;
-      if (stage === 0) {
+      if (stage < 2) {
         if (study.feedback && event.key === 'Enter') { event.preventDefault(); finishLearnAnswer(study.feedback.ok); return; }
         if (!study.feedback && /^[1-4]$/.test(event.key)) { event.preventDefault(); chooseMeaning(Number(event.key) - 1); }
         return;
       }
-      if (stage === 3) {
+      if (stage === 3 && study.spelling) {
         if (event.key === 'Enter') { event.preventDefault(); submitSpelling(); }
         return;
       }
@@ -659,7 +664,7 @@ function viewStudy(root, params) {
 
 function createStudySession(mode, host) {
   const raw = store.buildSession(mode);
-  const stageCount = store.settings.spellLearn && deviceSpellEnabled() ? 4 : 3;
+  const stageCount = STAGE_COUNT;
   const items = raw.items.map((item) => {
     const card = store.cardOf(item.id);
     const inLearning = card && !card.deleted && card.phase === 'learning';
@@ -674,7 +679,8 @@ function createStudySession(mode, host) {
     index: 0,
     totalWords: raw.newCount + raw.reviewCount,
     doneWords: 0,
-    stageCount: stageCount,
+    stageCount,
+    spelling: store.settings.spellLearn && deviceSpellEnabled(),
     detail: null,
     feedback: null,
     answered: 0,
@@ -698,25 +704,25 @@ function paintStudy(host) {
   else paintLearnCard(host, item);
 }
 
-function studyHeadHTML(kind, unit) {
+function studyHeadHTML(kind, unit, stage) {
   const completed = study.doneWords + (study.detail && !study.detail.requeue ? 1 : 0);
   const tagClass = kind === '复习' ? 'tag--review' : 'tag--learning';
   return '<div class="study-head">' +
     '<span class="study-count">已完成 ' + completed + ' / ' + study.totalWords + '</span>' +
     '<span class="study-unit">' + ui.esc(unit ? unit.title : '') + '</span>' +
+    (stage === undefined ? '' : stageProgressHTML(stage)) +
     '<span class="tag study-kind ' + tagClass + '">' + kind + '</span>' +
-  '</div>' +
-  '<div class="bar study-bar"><i style="width:' + ui.pct(completed, study.totalWords) + '%"></i></div>';
+  '</div>';
 }
 
-function stageProgressHTML(stage, stageCount) {
-  const labels = ['选词义', '想中文', '想俄语', '拼写'].slice(0, stageCount);
-  return '<div class="stage-progress" role="progressbar" aria-valuemin="1" aria-valuemax="' + stageCount + '" aria-valuenow="' + (stage + 1) + '" aria-label="学习阶段">' +
-    labels.map(function (label, index) {
-      const state = index < stage ? ' is-done' : index === stage ? ' is-active' : '';
-      return '<div class="stage-step' + state + '"><i></i><span>' + label + '</span></div>';
-    }).join('') +
-  '</div>';
+function stageProgressHTML(stage) {
+  const labels = ['看词选义', '听音选义', '回想中文', study.spelling ? '拼写俄语' : '回想俄语'];
+  const description = '本词第 ' + (stage + 1) + ' 阶段，共 ' + labels.length + ' 阶段，' + labels[stage];
+  const dots = labels.map((label, index) => {
+    const state = index < stage ? ' is-done' : index === stage ? ' is-active' : '';
+    return '<i class="stage-dot' + state + '"></i>';
+  }).join('');
+  return '<span class="stage-dots" role="img" title="' + description + '" aria-label="' + description + '">' + dots + '</span>';
 }
 
 function russianWordHTML(word, className) {
@@ -735,10 +741,9 @@ function paintLearnCard(host, item) {
   const word = store.word(item.id);
   const stage = item.stage || 0;
   const unit = store.unitOf(item.id);
-  const stageCount = study.stageCount;
-  const head = studyHeadHTML(item.fromReview ? '复习' : '新词', unit) + stageProgressHTML(stage, stageCount);
+  const head = studyHeadHTML(item.fromReview ? '复习' : '新词', unit, stage);
 
-  if (stage === 0) {
+  if (stage < 2) {
     if (!item.choices) item.choices = buildChoices(word, store.words);
     const feedback = study.feedback;
     const options = item.choices.options.map((option, index) => {
@@ -754,10 +759,15 @@ function paintLearnCard(host, item) {
         (feedback ? '<span class="choice-mark">' + marker + '</span>' : '<kbd class="key-hint">' + (index + 1) + '</kbd>') +
       '</button>';
     }).join('');
-    const prompt = feedback ? (feedback.ok ? '选对了' : '正确释义是「' + ui.esc(word.zh) + '」') : '选出这个词的中文释义';
+    const listening = stage === 1 && !item.showWord && isSpeechAvailable();
+    const instruction = listening ? '听发音，选出中文释义' : '选出这个词的中文释义';
+    const prompt = feedback ? (feedback.ok ? '选对了' : '正确释义是「' + ui.esc(word.zh) + '」') : instruction;
+    const audioPrompt = '<button type="button" class="listen-btn" data-speak="' + ui.esc(word.ru) + '">' +
+      ui.ICON.speak + '播放发音</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-show-word>显示俄语</button>';
     host.innerHTML = head +
       '<div class="study-card study-card--choice">' +
-        studyWordHTML(word) +
+        (listening && !feedback ? audioPrompt : studyWordHTML(word)) +
         '<p class="study-hint" role="status">' + prompt + '</p>' +
         '<div class="choices">' + options + '</div>' +
       '</div>' +
@@ -765,12 +775,12 @@ function paintLearnCard(host, item) {
         ? '<button type="button" class="btn" data-study-continue>继续<kbd class="key-hint">Enter</kbd></button>'
         : '<button type="button" class="btn" data-study-reveal>看答案</button>') + '</div>';
     if (feedback) host.querySelector('[data-study-continue]').focus({ preventScroll: true });
-    if (!feedback && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
+    if (!feedback && !item.showWord && store.settings.autoAudio && isSpeechAvailable()) speak(word.ru);
     return;
   }
 
-  if (stage === 1 || stage === 2) {
-    const showRu = stage === 1;
+  if (stage === 2 || !study.spelling) {
+    const showRu = stage === 2;
     host.innerHTML = head +
       '<div class="study-card">' +
         (showRu ? studyWordHTML(word) : '<p class="study-zh study-zh--prompt">' + ui.esc(word.zh) + '</p>') +
@@ -891,7 +901,13 @@ function finishStudyDetail() {
   if (!study || !study.detail) return;
   const detail = study.detail;
   if (detail.requeue) {
-    study.items.push(detail.requeue);
+    // 首次答错隔两个词重试，重试仍错则回队尾，避免几个难词占住整组。
+    if (!detail.ok && !detail.item.quickRetry) {
+      detail.requeue.quickRetry = true;
+      study.items.splice(study.index + 3, 0, detail.requeue);
+    } else {
+      study.items.push(detail.requeue);
+    }
   } else {
     study.doneWords += 1;
   }
@@ -927,8 +943,7 @@ function paintStudyDetail(host) {
   const kind = detail.kind === 'review' || detail.item.fromReview ? '复习' : '新词';
   const unit = store.unitOf(detail.item.id);
   const hasFix = detail.kind === 'review' && detail.reviewGrade === 2;
-  const stages = detail.kind === 'learn' ? stageProgressHTML(detail.item.stage, study.stageCount) : '';
-  host.innerHTML = studyHeadHTML(kind, unit) + stages + studyDetailHTML(word, detail) +
+  host.innerHTML = studyHeadHTML(kind, unit, detail.item.stage) + studyDetailHTML(word, detail) +
     '<div class="study-controls">' +
       '<button type="button" class="btn" data-study-next>下一词<kbd class="key-hint">' + store.settings.reviewKeys.known.toUpperCase() + '</kbd></button>' +
       (hasFix ? '<button type="button" class="btn" data-review-fix>记错了<kbd class="key-hint">' + store.settings.reviewKeys.forgot.toUpperCase() + '</kbd></button>' : '') +
@@ -1833,7 +1848,7 @@ function viewSettings(root) {
           '<span>复习后整组拼写 <small class="muted">开发中</small></span>' +
           '<label class="switch"><input type="checkbox" id="set-spell-review"' + (settings.spellReview ? ' checked' : '') + ' aria-label="复习后整组拼写" /><span class="switch-track"></span></label>' +
         '</div>' +
-        '<p class="card-note">本机开启拼写后，学习时可练习看中文写俄语。设备开关只保存在本机。</p>' +
+        '<p class="card-note">第四阶段看中文回想俄语。两个拼写开关都开启时输入答案，否则自行判断是否想起。</p>' +
       '</div>' +
       '<div class="card">' +
         '<h3 class="card-title">复习快捷键</h3>' +
